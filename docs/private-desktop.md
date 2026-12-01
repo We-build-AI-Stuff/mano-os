@@ -24,7 +24,12 @@ The runtime package installs the fixed worker and protocol read-only under
 `/usr/lib/mano-desktop` and depends on Sway, Foot, grim, wtype,
 `libreoffice-writer` and `libreoffice-gtk3`. Worker startup requires an unprivileged Linux user namespace, no capabilities, NoNewPrivileges,
 seccomp and the externally owned task guard. It uses the existing task sandbox;
-it adds no network, host bus, host display, device or nested namespace exception.
+ordinary terminal and Writer sessions retain the default namespace restrictions.
+Browser mode permits additional user, PID and network namespaces inside the
+task sandbox so Chromium can initialize its own renderer sandbox. The browser
+guard checks that the process filesystem belongs to a fresh PID namespace,
+hides global process controls, and permits writes needed for child identity
+maps. The task retains its filesystem policy and network restrictions.
 Every control response remains untrusted and reports `effect_verified: false`.
 A screenshot checksum establishes its bytes, not whether a user goal succeeded.
 
@@ -67,3 +72,21 @@ from the read-only package tree. The SDK can focus the resulting window, type an
 save with Control+S and capture the canvas. The VM fixture verifies the saved
 paragraphs independently and exports the ODT and screenshot for inspection.
 The native integration run verified both saved paragraphs in the exported ODT.
+
+## Approved browser page
+
+A desktop proposal can include `browser_path`, a workspace-relative HTML path.
+That path is part of the exact human approval. Changing it requires another
+approval. Browser mode starts system Chromium with a fresh Playwright profile
+on the private Wayland output and uses a local pipe for automation.
+
+Browser sessions provide `browser_click` for an exact button name and
+`browser_text` for an element's test ID, alongside status, screenshot and close.
+The SDK and worker reject terminal launches and raw desktop input in this mode.
+Before semantic input, the worker checks that the page is still at its approved
+URL. The worker checks Chromium's command line, TCP listeners and the kernel
+filter count of each renderer.
+
+Native integration is under review in PR #165. The latest completed run launched
+Chromium and failed when creating a page. The following run captures Chromium's
+own log to diagnose that crash. Browser task acceptance remains pending.
