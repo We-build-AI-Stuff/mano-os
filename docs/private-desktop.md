@@ -13,11 +13,13 @@ transport and its durable input journal. A lost or partial acknowledgement makes
 the SDK refuse further desktop input; it never automatically repeats a command.
 Native Stop remains independent of this SDK and kills the owned task cgroup.
 
-Each desktop is limited to 512 MiB, 96 processes and 50 percent of one CPU, with
-a maximum lifetime of 120 seconds. The approved request may lower these limits.
+Each desktop is limited to 512 MiB and 50 percent of one CPU, with a maximum
+lifetime of 120 seconds. The process and thread ceiling is 96 for a standard
+desktop and 144 for an approved browser desktop. The request may lower these
+limits.
 Only one desktop may occupy the launcher, and the existing total of two task
 groups remains. Ordinary terminal ceilings remain 128 MiB, 24 processes and
-20 percent CPU. The launcher parent now allows 768 MiB, 160 processes and one CPU
+20 percent CPU. The launcher parent allows 768 MiB, 192 processes and threads, and one CPU
 to accommodate one desktop, one ordinary task and its control process.
 
 The runtime package installs the fixed worker and protocol read-only under

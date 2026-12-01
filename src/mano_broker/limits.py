@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from mano_desktop.protocol import BROWSER_PIDS_MAX, PIDS_MAX
+
 from .state import Denied
 
 
@@ -36,24 +38,33 @@ class DesktopLimits(Limits):
     """Separate ceiling selected only by the exact desktop capability."""
 
     memory_bytes: int = 512 * 1024**2
-    pids: int = 96
+    pids: int = PIDS_MAX
     cpu_percent: int = 50
 
 
-def limit_type(capability):
+@dataclass(frozen=True)
+class BrowserDesktopLimits(DesktopLimits):
+    """Extra thread capacity for Chrome's multiprocess desktop."""
+
+    pids: int = BROWSER_PIDS_MAX
+
+
+def limit_type(capability, args=None):
     from .protocol import Capability
 
-    return DesktopLimits if capability == Capability.DESKTOP else Limits
+    if capability != Capability.DESKTOP:
+        return Limits
+    return BrowserDesktopLimits if args is not None and 'browser_path' in args else DesktopLimits
 
 
 def approved_limits(request, budget):
-    limits = limit_type(request.capability).approved(budget)
+    import json
+
     from .protocol import Capability
 
+    args = json.loads(request.args_json) if request.capability == Capability.DESKTOP else None
+    limits = limit_type(request.capability, args).approved(budget)
     if request.capability == Capability.DESKTOP:
-        import json
-
-        args = json.loads(request.args_json)
         if any(args[key] != value for key, value in limits.body().items()):
             raise Denied("Desktop resources must match the approved visible budget")
     return limits

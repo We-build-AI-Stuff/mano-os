@@ -97,10 +97,10 @@ def admit(packet, descriptors, *, peer):
     action = identifier(body["action_id"])
     account = task_account(body["caller_uid"])
     request = ActionRequest.parse(canonical(body["request"]).encode())
-    kind = limit_type(request.capability)
+    args = json.loads(request.args_json)
+    kind = limit_type(request.capability, args)
     limits = kind.parse(body["limits"]) if "limits" in body else kind()
     if request.capability == Capability.DESKTOP:
-        args = json.loads(request.args_json)
         if limits.body() != {key: args[key] for key in limits.body()}:
             raise Denied("Desktop admission budget does not match its request")
     if (request.capability not in
@@ -123,7 +123,6 @@ def admit(packet, descriptors, *, peer):
         or stat.S_IMODE(infos[0].st_mode) != 0o2770
     ):
         raise Denied("Workspace owner/group/privacy mismatch")
-    args = json.loads(request.args_json)
     if request.capability == Capability.PACKAGE:
         from .package_catalog import load
 

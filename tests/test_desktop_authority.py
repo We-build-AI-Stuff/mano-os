@@ -7,7 +7,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from mano_broker.limits import DesktopLimits, Limits, approved_limits, limit_type
+from mano_broker.limits import (
+    BrowserDesktopLimits,
+    DesktopLimits,
+    Limits,
+    approved_limits,
+    limit_type,
+)
 from mano_broker.state import Denied, State
 from mano_core.desktop import DesktopSession, proposal
 from mano_desktop import protocol
@@ -91,6 +97,14 @@ class DesktopAuthorityTests(unittest.TestCase):
         self.assertNotEqual(first.digest, second.digest)
         self.assertIn('browser_path', json.loads(first.args_json))
         self.assertNotIn('browser_path', json.loads(regular.args_json))
+        self.assertEqual(first.body()['args']['pids'], protocol.BROWSER_PIDS_MAX)
+        self.assertEqual(regular.body()['args']['pids'], protocol.PIDS_MAX)
+        browser_budget = BrowserDesktopLimits().body()
+        self.assertEqual(approved_limits(first, browser_budget).body(), browser_budget)
+        with self.assertRaises(Denied):
+            approved_limits(first, DesktopLimits().body())
+        with self.assertRaises(ValueError):
+            proposal(**args, pids=protocol.BROWSER_PIDS_MAX)
         for path in ('/tmp/page.html', 'site/../page.html', 'site/.hidden.html', 'site/page.txt'):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 proposal(**args, browser_path=path)

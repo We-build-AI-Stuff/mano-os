@@ -467,6 +467,7 @@ print(json.dumps(proposal(task_id=context['task_id'],resource_id=context['resour
     grant, view = approvals.approval(managed, proposed, password)
     assert view['boot_id'] == boot
     assert view['args']['browser_path'] == 'private-browser.html'
+    assert view['args']['pids'] == proposed['args']['pids'] == 144
     changed = proposed | dict(grant_id=grant, args=proposed['args'] |
                               dict(browser_path='different.html'))
     assert public('propose', changed, actor)['ok'] is False

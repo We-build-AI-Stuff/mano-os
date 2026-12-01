@@ -8,6 +8,7 @@ WORKER = '/usr/lib/mano-desktop/session.py'
 MAX_FRAME = 8192
 MEMORY_MAX = 512 * 1024**2
 PIDS_MAX = 96
+BROWSER_PIDS_MAX = 144
 CPU_MAX = 50
 KEYS = {'Return', 'Escape', 'Tab', 'BackSpace', 'Delete', 'Left', 'Right', 'Up', 'Down',
         'Home', 'End', 'PageUp', 'PageDown', 's'}
@@ -42,7 +43,7 @@ def opening(value):
     integer(value['timeout_seconds'], 1, 120)
     integer(value['input_limit_bytes'], 1, 65536)
     integer(value['memory_bytes'], 64 * 1024**2, MEMORY_MAX)
-    integer(value['pids'], 16, PIDS_MAX)
+    integer(value['pids'], 16, BROWSER_PIDS_MAX if 'browser_path' in value else PIDS_MAX)
     integer(value['cpu_percent'], 1, CPU_MAX)
     if value['cwd'] != '.':
         raise ValueError('Desktop starts only in the allocated workspace')

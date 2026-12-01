@@ -11,9 +11,11 @@ from .pty import PTYSession
 
 def proposal(*, task_id, resource_id, key, reason, width=1024, height=720,
              timeout_seconds=120, input_limit_bytes=65536,
-             memory_bytes=protocol.MEMORY_MAX, pids=protocol.PIDS_MAX, cpu_percent=50,
+             memory_bytes=protocol.MEMORY_MAX, pids=None, cpu_percent=50,
              browser_path=None):
     """Build the exact request that must be shown through native approval."""
+    if pids is None:
+        pids = protocol.BROWSER_PIDS_MAX if browser_path is not None else protocol.PIDS_MAX
     value = dict(schema_version='1.0', task_id=task_id, resource_id=resource_id,
                  capability='desktop.open', idempotency_key=key, reason=reason,
                  args=dict(width=width, height=height, cwd='.', timeout_seconds=timeout_seconds,
