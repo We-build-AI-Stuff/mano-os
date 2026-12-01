@@ -353,7 +353,8 @@ print(json.dumps(proposal(task_id=context['task_id'],resource_id=context['resour
         'PATH=/usr/bin:/bin', 'LANG=C.UTF-8', 'PYTHONPATH=/usr/lib/mano-os',
         'PYTHONDONTWRITEBYTECODE=1', '/usr/bin/python3', '-P',
         str(ROOT / 'scripts/probe_private_desktop_client.py'),
-        input=json.dumps(dict(proposal=proposed, grant_id=grant)), timeout=60)
+        input=json.dumps(dict(proposal=proposed, grant_id=grant, workspace=managed['workspace'])),
+        timeout=60)
     report = json.loads(result.stdout)
     action = report['action_id']
     assert re.fullmatch(r'[0-9a-f]{32}', action)
