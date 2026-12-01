@@ -162,3 +162,32 @@ def durable_chunk(state, artifact_id, *, task_id, caller_uid, boot_id, offset, l
         raise Denied("Durable artifact integrity mismatch")
     piece = data[offset:offset + length]
     return dict(metadata=metadata, data=piece, eof=offset + len(piece) >= len(data))
+
+
+def search(state, *, task_id, caller_uid, boot_id, query, after):
+    """Search literal workspace paths in the caller's current-boot artifact journal."""
+    identifier(task_id)
+    if after is not None:
+        identifier(after)
+    if (not isinstance(query, str) or not 1 <= len(query.encode()) <= 256
+            or '\0' in query):
+        raise Denied('Invalid artifact search text')
+    owner = state.db.execute(
+        'SELECT 1 FROM tasks WHERE id=? AND caller_uid=? AND boot_id=?',
+        (task_id, caller_uid, boot_id),
+    ).fetchone()
+    if owner is None:
+        raise Denied('Artifact search task unavailable to this caller')
+    rows = state.db.execute(
+        "SELECT ar.id, a.id, json_extract(ar.metadata_json, '$.relative_path') "
+        "FROM artifacts ar JOIN actions a ON ar.action_id=a.id "
+        "WHERE a.task_id=? AND ar.id>? "
+        "AND instr(json_extract(ar.metadata_json, '$.relative_path'), ?) > 0 "
+        "ORDER BY ar.id LIMIT 3",
+        (task_id, after or '', query),
+    ).fetchall()
+    # Two paths fit even when every byte of the protocol's path limit needs escaping.
+    matches = [dict(artifact_id=row[0], action_id=row[1], relative_path=row[2])
+               for row in rows[:2]]
+    return dict(task_id=task_id, matches=matches,
+                next_after=matches[-1]['artifact_id'] if len(rows) > 2 else None)
