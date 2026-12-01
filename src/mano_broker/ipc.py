@@ -15,7 +15,7 @@ from mano_protocol.transport import Peer as Peer
 from mano_protocol.transport import receive as receive
 
 from .approvals import Approvals
-from .artifacts import durable_chunk
+from .artifacts import durable_chunk, search
 from .protocol import ActionRequest, canonical, identifier, unique_object
 from .state import Denied
 
@@ -114,6 +114,12 @@ def dispatch(state, packet, *, peer, now, boot_id):
         result = ModelStore(state).chunk(**body, caller_uid=peer.uid, boot_id=boot_id)
         return dict(schema_version="1.0", ok=True, result=result["metadata"],
                     data=base64.b64encode(result["data"]).decode("ascii"), eof=result["eof"])
+    if value["operation"] == "artifact_search":
+        body = value["body"]
+        if not isinstance(body, dict) or set(body) != {"task_id", "query", "after"}:
+            raise Denied("Unknown artifact search fields")
+        result = search(state, **body, caller_uid=peer.uid, boot_id=boot_id)
+        return dict(schema_version="1.0", ok=True, search=result)
     if value["operation"] == "artifact_read":
         body = value["body"]
         if (not isinstance(body, dict)

@@ -1141,6 +1141,15 @@ print(json.dumps(dict(default_handler_native_ack=True,task_id=None)))
     assert artifact_read["ok"] and artifact_read["eof"]
     assert base64.b64decode(artifact_read["data"]) == b"pam-terminal-ok"
     assert artifact_read["artifact"]["effect_verified"] is False
+    artifact_search = dict(schema_version="1.0", operation="artifact_search", body=dict(
+        task_id=terminal_task["task_id"], query="live-result", after=None))
+    search_reply = rpc("request", artifact_search, actor=identity.name)
+    assert search_reply == dict(schema_version="1.0", ok=True, search=dict(
+        task_id=terminal_task["task_id"], next_after=None, matches=[
+            dict(artifact_id=captured["artifact"]["artifact_id"],
+                 action_id=terminal_action["action"]["id"], relative_path="live-result")
+        ])), search_reply
+    assert rpc("request", artifact_search, actor="mano-worker") == denied
     agent_program = (
         "from pathlib import Path;import subprocess,sys;"
         "Path('/workspace/calc.py').write_text('def add(a,b): return a+b\\n');"
@@ -1300,6 +1309,7 @@ finally:client.close()
         workspace_effect_observed=True, effect_verified=False, replay_no_execution=True,
         wrong_caller_status_denied=True, physical_input_provenance=None,
         production_broker_sealed_capture=True, actual_task_artifact_read=True,
+        actual_task_artifact_search=True, other_task_artifact_search_denied=True,
         langgraph_actual_task_peer=True, mock_agent_golden_project_tests=True,
         mock_agent_pam_grant=True, mock_agent_replay_same_action=True,
         mock_agent_replay_no_effect=True,
