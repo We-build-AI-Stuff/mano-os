@@ -13,10 +13,11 @@ are on main through [PR #159](https://github.com/We-build-AI-Stuff/mano-os/pull/
 The approved desktop now exports the saved Writer document to PDF through
 [PR #166](https://github.com/We-build-AI-Stuff/mano-os/pull/166). The
 [Debian integration run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/43048631712/attempts/2)
-verified the PDF text against the saved ODT. Approved Chromium automation and
-Writer accessibility remain under review in
-[PR #165](https://github.com/We-build-AI-Stuff/mano-os/pull/165) and
-[PR #168](https://github.com/We-build-AI-Stuff/mano-os/pull/168).
+verified the PDF text against the saved ODT.
+[PR #168](https://github.com/We-build-AI-Stuff/mano-os/pull/168) added a bounded
+private accessibility tree. Debian CI observed the opened Writer document in
+that tree. Approved Chromium automation remains under review in
+[PR #165](https://github.com/We-build-AI-Stuff/mano-os/pull/165).
 
 ## What is delivered today
 
@@ -39,12 +40,11 @@ None alone closes a phase or proves the requested version complete.
 
 ## Next delivery milestone
 
-**Verify private Chromium automation and Writer accessibility through the
-installed runtime.** The website fixture builds and tests a page through approved broker
+**Verify private Chromium automation through the installed runtime.** The website fixture builds and tests a page through approved broker
 actions, then verifies an interaction in private Chromium and records a
 summary. The Writer fixture edits, saves and exports a document, then checks the
 PDF text against the saved ODT. That export passed. The accessibility probe
-checks that Writer exposes the opened document on the private session bus.
+also observed the opened Writer document on the private session bus.
 
 The [Phase 1 measurements](phase-1-measurements.md) report a selected native
 workflow, a named access-denial cohort, and memory and OOM observations. The
