@@ -100,7 +100,8 @@ class Desktop:
                 self.start_browser()
         except BaseException as error:
             diagnostic = ''
-            log = self.runtime / 'compositor.log'
+            browser_log = self.runtime / 'chromium.log'
+            log = browser_log if browser_log.exists() else self.runtime / 'compositor.log'
             if log.exists():
                 with log.open('rb') as source:
                     source.seek(max(0, log.stat().st_size - 2048))
@@ -157,7 +158,9 @@ class Desktop:
             driver = self.browser.enter_context(sync_playwright())
             browser = driver.chromium.launch(
                 executable_path='/usr/lib/chromium/chromium', headless=False,
-                chromium_sandbox=True, args=['--ozone-platform=wayland'],
+                chromium_sandbox=True,
+                args=['--ozone-platform=wayland', '--enable-logging',
+                      '--log-file=' + str(self.runtime / 'chromium.log')],
                 env={key: value for key, value in self.environment.items() if key != 'SWAYSOCK'},
                 timeout=20000,
             )
