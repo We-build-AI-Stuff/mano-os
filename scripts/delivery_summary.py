@@ -94,6 +94,7 @@ def render(directory, revision):
     reports = {name: load(directory, name) for name in names}
     architecture, broker, package, reboot, website = [reports[name][0] for name in names]
     terminal = broker.get('terminal_execution') if broker else None
+    desktop = terminal.get('private_desktop') if type(terminal) is dict else None
     workflow = (terminal.get('recorded_developer_workflow_witness')
                 if type(terminal) is dict else None)
     recorded = (reported(terminal, (
@@ -114,6 +115,13 @@ def render(directory, revision):
          'Recorded plans, four native approvals and exact-file snapshot; no live-model claim'),
         ('Website build, test, and private Chromium verification', website_reported(website),
          'Stock Debian with native approvals and a sandboxed browser'),
+        ('Private Writer edit and PDF export', reported(desktop, (
+            'native_pam_required', 'writer_edit_independently_verified',
+            'writer_pdf_independently_verified')),
+         'Native approval, saved ODT and independently compared PDF text'),
+        ('Task artifact search and cross-task denial', reported(terminal, (
+            'actual_task_artifact_search', 'other_task_artifact_search_denied')),
+         'Broker search of stored artifact paths within the owning task and current boot'),
         ('Protected policy boundary', reported(terminal, (
             'full_workspace_profile_protected_policy_kernel_denial',)),
          'OS-boundary negative fixture'),
