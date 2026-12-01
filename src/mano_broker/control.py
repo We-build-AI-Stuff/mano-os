@@ -163,7 +163,7 @@ def dispatch_control(state, packet, *, peer, now, boot_id, runtime=None):
     if value["operation"] == "human_task_status":
         if set(body) != {"human_uid", "prompt_id"}:
             raise Denied("Unexpected human task status fields")
-        result = human_snapshot(state, **body, now=now, boot_id=boot_id)
+        result = human_snapshot(state, **body, now=now, boot_id=boot_id, runtime=runtime)
         return dict(schema_version="1.0", ok=True, snapshot=result)
     if value["operation"] == "prompt_status":
         if set(body) != {"human_uid", "prompt_id"}:

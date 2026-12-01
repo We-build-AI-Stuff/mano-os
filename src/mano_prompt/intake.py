@@ -79,6 +79,8 @@ class Intake:
         return True
 
     def display(self):
+        from .task_status import WORKFLOW_STATES
+
         value = self.current
         if value is None:
             return ''
@@ -88,6 +90,14 @@ class Intake:
         if self.activity is not None:
             if value['task_id'] is not None:
                 lines[0] = 'Workspace ready; journal status below'
+            workflow = self.activity.get('workflow')
+            if workflow is not None:
+                state = WORKFLOW_STATES[workflow['state']]
+                if workflow['state'] in {'verified', 'revoked'}:
+                    lines.append(f'Latest recorded workflow: {state}')
+                else:
+                    lines.append(f"Latest recorded workflow: step {workflow['step']} of "
+                                 f"{workflow['total_steps']} · {state}")
             actions = self.activity['actions']
             lines.append(f"Recent actions: {len(actions)} of {self.activity['action_count']}"
                          ' (newest first)')
