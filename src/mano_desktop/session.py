@@ -13,6 +13,7 @@ import tempfile
 import time
 from contextlib import ExitStack, suppress
 from pathlib import Path
+from threading import Timer
 
 
 def require_task_context():
@@ -97,6 +98,7 @@ class Desktop:
         self.writer = None
         self.writer_document = None
         self.browser = ExitStack()
+        self.startup_step = 'compositor startup'
 
     def start_session(self):
         """Start the approved desktop and preserve diagnostics before cleanup."""
@@ -105,14 +107,25 @@ class Desktop:
             if 'browser_path' in self.config:
                 self.start_browser()
         except BaseException as error:
-            diagnostic = ''
-            browser_log = self.runtime / 'chromium.log'
-            log = browser_log if browser_log.exists() else self.runtime / 'compositor.log'
-            if log.exists():
-                with log.open('rb') as source:
-                    source.seek(max(0, log.stat().st_size - 2048))
-                    diagnostic = source.read(2048).decode('utf8', 'replace')
-            raise RuntimeError(f'Private desktop startup failed ({error}): {diagnostic}') from error
+            raise RuntimeError(f'{self.startup_step}: {error}\n{self.startup_log()}') from error
+
+    def startup_log(self):
+        """Read the tail of the private startup log."""
+        for name in ('chromium.log', 'compositor.log'):
+            try:
+                with (self.runtime / name).open('rb') as source:
+                    source.seek(max(0, os.fstat(source.fileno()).st_size - 1024))
+                    return source.read(1024).decode('utf8', 'replace')
+            except FileNotFoundError:
+                continue
+        return ''
+
+    def startup_expired(self):
+        """Report a hung startup and let the supervisor drain the task cgroup."""
+        try:
+            report_startup_failure(f'Startup timed out at {self.startup_step}\n{self.startup_log()}')
+        finally:
+            os._exit(1)
 
     def start(self):
         """Start Sway with only private sockets, configuration and a fixed headless output."""
@@ -153,6 +166,7 @@ class Desktop:
 
     def start_browser(self):
         """Launch the package-owned driver on the private Wayland socket."""
+        self.startup_step = 'Playwright setup'
         document = Path('/workspace') / self.config['browser_path']
         if document.resolve(strict=True) != document or not document.is_file():
             raise ValueError('Browser requires a regular workspace HTML document')
@@ -161,6 +175,7 @@ class Desktop:
 
         try:
             driver = self.browser.enter_context(sync_playwright())
+            self.startup_step = 'Chromium launch'
             browser = driver.chromium.launch(
                 executable_path='/usr/lib/chromium/chromium', headless=False,
                 chromium_sandbox=True,
@@ -170,12 +185,15 @@ class Desktop:
                 timeout=20000,
             )
             self.browser.callback(browser.close)
+            self.startup_step = 'Chromium page creation'
             self.page = browser.new_page()
             self.page.set_default_timeout(2500)
             self.browser_url = document.as_uri()
+            self.startup_step = 'approved page load'
             self.page.goto(self.browser_url, wait_until='domcontentloaded', timeout=8000)
             if self.page.url != self.browser_url:
                 raise PermissionError('Browser left the approved workspace page')
+            self.startup_step = 'renderer sandbox verification'
             process_info = browser.new_browser_cdp_session().send(
                 'SystemInfo.getProcessInfo')['processInfo']
         except Error as error:
@@ -495,6 +513,12 @@ def emit(identifier, command, *, result=None, error=None):
     return raw
 
 
+def report_startup_failure(message):
+    """Send a bounded startup error using the desktop ready frame."""
+    diagnostic = message[-2048:].encode('utf-8')[-1024:].decode('utf-8', 'ignore')
+    emit('0' * 32, 'ready', error='startup-failed', result=dict(diagnostic=diagnostic))
+
+
 def main():
     """Run the framed worker loop with bounded operation history and no effect replay."""
     desktop = None
@@ -505,12 +529,20 @@ def main():
         protocol = wire()
         config = protocol.opening(json.loads(sys.argv[1]))
         desktop = Desktop(config)
-        desktop.start_session()
+        if 'browser_path' in config:
+            watchdog = Timer(34, desktop.startup_expired)
+            watchdog.start()
+            try:
+                desktop.start_session()
+            finally:
+                watchdog.cancel()
+                watchdog.join()
+        else:
+            desktop.start_session()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         try:
             # Browser shutdown may wait on the failed renderer. Report the error first.
-            diagnostic = str(error)[-2048:].encode('utf-8')[-1024:].decode('utf-8', 'ignore')
-            emit('0' * 32, 'ready', error='startup-failed', result=dict(diagnostic=diagnostic))
+            report_startup_failure(str(error))
         finally:
             if desktop is not None:
                 desktop.close()
