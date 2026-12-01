@@ -111,6 +111,32 @@ class BrokerIPCTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(Denied):
                 self.call("artifact_read", query | change)
 
+    def test_artifact_search_is_literal_paginated_and_task_owned(self):
+        from mano_core.broker import search_artifacts
+
+        action = self.call()["action"]["id"]
+        for digit, path in zip("cdef", ("out/a%.txt", "out/b%.txt", "out/c%.txt", "other.txt"),
+                               strict=True):
+            self.state.db.execute("INSERT INTO artifacts VALUES(?,?,?,?)",
+                                  (digit * 32, action, canonical(dict(relative_path=path)), b""))
+
+        def client(envelope):
+            return self.call(envelope["operation"], envelope["body"])
+
+        first = search_artifacts(client, task_id=self.task, query="%")
+        second = search_artifacts(client, task_id=self.task, query="%", after=first["next_after"])
+        self.assertEqual([item["relative_path"] for item in first["matches"]],
+                         ["out/a%.txt", "out/b%.txt"])
+        self.assertEqual([item["relative_path"] for item in second["matches"]], ["out/c%.txt"])
+        self.assertIsNone(second["next_after"])
+        query = dict(task_id=self.task, query="%", after=None)
+        with self.assertRaises(Denied):
+            self.call("artifact_search", query, uid=1002)
+        with self.assertRaises(Denied):
+            self.call("artifact_search", query | dict(task_id="a" * 32))
+        with self.assertRaises(Denied):
+            self.call("artifact_search", query | dict(query=""))
+
     @unittest.skipUnless(hasattr(socket, "SO_PASSCRED"), "Linux kernel credentials only")
     def test_linux_transport_reads_actual_credentials_and_rejects_oversize(self):
         # Enable credentials before queueing, as the service listener must do.
