@@ -470,8 +470,7 @@ print(json.dumps(proposal(task_id=context['task_id'],resource_id=context['resour
     changed = proposed | dict(grant_id=grant, args=proposed['args'] |
                               dict(browser_path='different.html'))
     assert public('propose', changed, actor)['ok'] is False
-    report = python(
-        """import json,sys,time
+    program = """import json,sys,time
 from mano_core.broker import BrokerClient
 from mano_core.desktop import DesktopSession
 proposal,grant=json.load(sys.stdin)
@@ -501,7 +500,16 @@ try:
 finally:
     if not desktop.closed:
         desktop.stop()
-""", [proposed, grant], actor, timeout=70)
+"""
+    launcher = Path('/sys/fs/cgroup/system.slice/mano-launcher.service')
+    before = launcher_resource_events(launcher)
+    try:
+        report = python(program, [proposed, grant], actor, timeout=70)
+    except (subprocess.SubprocessError, ValueError):
+        diagnostic = dict(scope='launcher cgroup and its children',
+                          before=before, after=launcher_resource_events(launcher))
+        print('Private Chromium resource events: ' + json.dumps(diagnostic), file=sys.stderr)
+        raise
     image = workspace / 'private-browser.png'
     info = image.lstat()
     assert stat.S_ISREG(info.st_mode) and info.st_uid == pwd.getpwnam(actor).pw_uid
@@ -510,7 +518,6 @@ finally:
     assert pixels.startswith(b'\x89PNG\r\n\x1a\n')
     assert hashlib.sha256(pixels).hexdigest() == report['screenshot']['sha256']
     assert re.fullmatch(r'[0-9a-f]{32}', report['action_id'])
-    launcher = Path('/sys/fs/cgroup/system.slice/mano-launcher.service')
     group = launcher / ('task-' + report['action_id'])
     wait(lambda: not group.exists(), timeout=8)
     assert hashlib.sha256((workspace / 'private-browser.html').read_bytes()).hexdigest() == (
@@ -519,6 +526,19 @@ finally:
     report['summary'] = 'Built and tested the website, then verified its button in Chromium.'
     (OUT / 'stock-private-browser.png').write_bytes(pixels)
     (OUT / 'stock-private-browser.json').write_text(json.dumps(report, indent=2) + '\n')
+
+
+def launcher_resource_events(group):
+    events = {}
+    for name in ('pids.events', 'memory.events'):
+        try:
+            events[name] = {
+                key: int(value)
+                for key, value in (line.split() for line in (group / name).read_text().splitlines())
+            }
+        except (OSError, ValueError):
+            events[name] = None
+    return events
 
 
 def phase(after_reboot):
