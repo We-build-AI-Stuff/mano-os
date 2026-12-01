@@ -107,7 +107,9 @@ class Desktop:
             if 'browser_path' in self.config:
                 self.start_browser()
         except BaseException as error:
-            raise RuntimeError(f'{self.startup_step}: {error}\n{self.startup_log()}') from error
+            detail = str(error).encode('utf-8', 'replace')[:256].decode('utf-8', 'ignore')
+            tail = self.startup_log().encode('utf-8')[-640:].decode('utf-8', 'ignore')
+            raise RuntimeError(f'{self.startup_step}: {detail}\n{tail}') from error
 
     def startup_log(self):
         """Read the tail of the private startup log."""
@@ -115,7 +117,9 @@ class Desktop:
             try:
                 with (self.runtime / name).open('rb') as source:
                     source.seek(max(0, os.fstat(source.fileno()).st_size - 1024))
-                    return source.read(1024).decode('utf8', 'replace')
+                    tail = source.read(1024)
+                    if tail:
+                        return tail.decode('utf8', 'replace')
             except FileNotFoundError:
                 continue
         return ''
@@ -200,9 +204,9 @@ class Desktop:
         except Error as error:
             # Preserve the process diagnostics without the lengthy launch command.
             details = str(error).splitlines()
-            lines = [line for line in details if '[err]' in line]
-            diagnostic = '\n'.join(lines or details)
-            raise RuntimeError(diagnostic[-1500:]) from error
+            if details:
+                raise RuntimeError(details[0]) from error
+            raise RuntimeError('Playwright supplied no error detail') from error
         browser_pids = [p['id'] for p in process_info if p['type'] == 'browser']
         if len(browser_pids) != 1:
             raise PermissionError('Chromium browser process could not be identified')

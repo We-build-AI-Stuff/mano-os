@@ -150,6 +150,20 @@ class DesktopProtocolTests(unittest.TestCase):
             self.assertEqual(session.main(), 1)
         worker.close.assert_called_once_with()
 
+    def test_startup_error_keeps_phase_and_cause_with_long_chromium_log(self):
+        desktop = SimpleNamespace(start=lambda: None, config={'browser_path': 'index.html'},
+                                  startup_step='Chromium page creation',
+                                  startup_log=lambda: '😀' * 4096 + 'zygote diagnostic')
+        desktop.start_browser = Mock(side_effect=RuntimeError('Target crashed'))
+        with self.assertRaises(RuntimeError) as failure:
+            session.Desktop.start_session(desktop)
+        output = io.BytesIO()
+        with patch.object(session.sys, 'stdout', SimpleNamespace(buffer=output)):
+            session.report_startup_failure(str(failure.exception))
+        diagnostic = protocol.decode(output.getvalue())['result']['diagnostic']
+        self.assertTrue(diagnostic.startswith('Chromium page creation: Target crashed'))
+        self.assertTrue(diagnostic.endswith('zygote diagnostic'))
+
     def test_browser_diagnostics_do_not_contaminate_worker_frames(self):
         child = """
 import os
