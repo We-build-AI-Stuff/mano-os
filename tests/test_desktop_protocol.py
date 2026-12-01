@@ -1,3 +1,4 @@
+import io
 import json
 import tempfile
 import unittest
@@ -85,6 +86,29 @@ class DesktopProtocolTests(unittest.TestCase):
                 kill.assert_called_once_with(1234, session.signal.SIGKILL)
                 self.assertEqual(converter.wait.call_count, 2)
                 save.assert_not_called()
+
+    def test_startup_failure_is_reported_before_browser_cleanup(self):
+        output = io.BytesIO()
+        worker = Mock()
+        worker.start_session.side_effect = RuntimeError('😀' * 4096 + 'renderer failed')
+
+        def verify_report_during_cleanup():
+            response = protocol.decode(output.getvalue())
+            self.assertEqual(response['id'], '0' * 32)
+            self.assertEqual(response['command'], 'ready')
+            self.assertEqual(response['error'], 'startup-failed')
+            self.assertTrue(response['untrusted'])
+            self.assertFalse(response['effect_verified'])
+            self.assertTrue(response['result']['diagnostic'].endswith('renderer failed'))
+
+        worker.close.side_effect = verify_report_during_cleanup
+        with (patch.object(session, 'require_task_context'),
+              patch.object(session, 'wire', return_value=protocol),
+              patch.object(session, 'Desktop', return_value=worker),
+              patch.object(session.sys, 'argv', ['session.py', json.dumps(configuration())]),
+              patch.object(session.sys, 'stdout', SimpleNamespace(buffer=output))):
+            self.assertEqual(session.main(), 1)
+        worker.close.assert_called_once_with()
 
     def test_worker_requires_bubblewrap_private_devpts_mapping(self):
         status = 'NoNewPrivs: 1\nSeccomp: 2\nCapEff: 0\nCapBnd: 0\nCapAmb: 0\n'
