@@ -94,6 +94,9 @@ class Desktop:
         self.images = 0
         self.writer = None
         self.browser = ExitStack()
+
+    def start_session(self):
+        """Start the approved desktop and preserve diagnostics before cleanup."""
         try:
             self.start()
             if 'browser_path' in self.config:
@@ -106,7 +109,6 @@ class Desktop:
                 with log.open('rb') as source:
                     source.seek(max(0, log.stat().st_size - 2048))
                     diagnostic = source.read(2048).decode('utf8', 'replace')
-            self.close()
             raise RuntimeError(f'Private desktop startup failed ({error}): {diagnostic}') from error
 
     def start(self):
@@ -393,6 +395,7 @@ def emit(identifier, command, *, result=None, error=None):
 
 def main():
     """Run the framed worker loop with bounded operation history and no effect replay."""
+    desktop = None
     try:
         require_task_context()
         if len(sys.argv) != 2:
@@ -400,9 +403,15 @@ def main():
         protocol = wire()
         config = protocol.opening(json.loads(sys.argv[1]))
         desktop = Desktop(config)
+        desktop.start_session()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        emit('0' * 32, 'ready', error='startup-failed',
-             result=dict(diagnostic=str(error)[-2048:]))
+        try:
+            # Browser shutdown may wait on the failed renderer. Report the error first.
+            diagnostic = str(error)[-2048:].encode('utf-8')[-1024:].decode('utf-8', 'ignore')
+            emit('0' * 32, 'ready', error='startup-failed', result=dict(diagnostic=diagnostic))
+        finally:
+            if desktop is not None:
+                desktop.close()
         return 1
     seen = {}
     try:
