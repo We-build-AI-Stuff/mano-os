@@ -1,14 +1,23 @@
 # Delivery ledger — mano-OS v2.1
 
-Updated 2026-11-05. This is the delivery status against the unchanged
+Updated 2026-12-01. This is the delivery status against the unchanged
 [original specification](spec-v2.1.md), not a new or reduced project scope.
 The specification is byte-identical to the supplied README; SHA-256:
 `6d320e79ad62a44afea04fcf305432ec56dcdc5061e6cfcef55d113b7101eace`.
 
-Private desktop integration is under development on `feat/task-private-desktop`.
-Its [capability and verification boundary](private-desktop.md) distinguish local
-contract checks from the pending native GUI exercise. Browser, Writer and full
-MVP acceptance remain open.
+The approved [private desktop](private-desktop.md) is on main through
+[PR #158](https://github.com/We-build-AI-Stuff/mano-os/pull/158). Its native
+integration verified a saved Writer edit, frozen Stop, and the installed desktop
+across a stock Debian reboot. The packaged Playwright driver and system Chromium
+are on main through [PR #159](https://github.com/We-build-AI-Stuff/mano-os/pull/159).
+The approved desktop now exports the saved Writer document to PDF through
+[PR #166](https://github.com/We-build-AI-Stuff/mano-os/pull/166). The
+[Debian integration run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/43048631712/attempts/2)
+verified the PDF text against the saved ODT.
+[PR #168](https://github.com/We-build-AI-Stuff/mano-os/pull/168) added a bounded
+private accessibility tree. Debian CI observed the opened Writer document in
+that tree. Approved Chromium automation remains under review in
+[PR #165](https://github.com/We-build-AI-Stuff/mano-os/pull/165).
 
 ## What is delivered today
 
@@ -24,42 +33,26 @@ None alone closes a phase or proves the requested version complete.
 | Track | Visible state | Completion boundary |
 | --- | --- | --- |
 | Audited runtime baseline | `7f255805d3b1d6c1f7b5485f1b2ea4e6db7a79f6`, including merged PR148 | Native result viewer and recorded-project download verified at their indexed revisions; full version incomplete |
-| Workspace evidence | [Published evidence index](phase-1-workspace-evidence.md), [run 41871350554](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/41871350554) | Downloaded source/log hashes and action/artifact bindings checked; Phase 1 measurements and the later full cross-app MVP remain open |
+| Workspace evidence | [Published evidence index](phase-1-workspace-evidence.md), [run 41871350554](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/41871350554) | Downloaded source/log hashes and action/artifact bindings checked; scoped Phase 1 measurements are published and the integrated MVP remains open |
 | Package apply | [PR #134](https://github.com/We-build-AI-Stuff/mano-os/pull/134), 191 changed files and 28,977 additions at audit time | Unmerged; source/runtime and publication integrity still incomplete |
 | Latest package lab evidence | [Run 41794862656](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/41794862656), head `9d8c491` | All three CI jobs and 46 external staging checks passed; specific held-file evidence, not phase completion |
 | Unpushed package experiments | Kernel-event collector/parser drafts remain in the original local checkout | Not included in main or the accepted CI head |
 
 ## Next delivery milestone
 
-**Complete Phase 1 measurements against its evidenced native mock-project exit
-demonstration.** The installed workspace create/test journey and its recorded
-correction are published and inspected. Use the existing broker, sandbox, prompt,
-workflow and journal before expanding later-phase package experiments. A
-deterministic run remains labeled recorded/mock and does not establish live-model
-or authenticated delegate success.
+**Verify private Chromium automation through the installed runtime.** The website fixture builds and tests a page through approved broker
+actions, then verifies an interaction in private Chromium and records a
+summary. The Writer fixture edits, saves and exports a document, then checks the
+PDF text against the saved ODT. That export passed. The accessibility probe
+also observed the opened Writer document on the private session bus.
 
-The lab now exports the finished recorded project, original captured test logs,
-correction diff and identity/hash manifest. See [the workspace demonstration](workspace-demo.md)
-for download, inspection and disposable-runner reproduction. Native acceptance of
-the export must be checked on the revision being reviewed; source presence alone
-does not close this milestone.
-
-The [published Phase 1 evidence index](phase-1-workspace-evidence.md) now records
-the inspected main `63da53f` download and PR148 native viewer, with their exact CI
-runs, archive hashes, original actions and eight-item requirement audit. It separates
-the mock-agent addition project from the later recorded correction fixture. The
-download contains a one-file correction diff. Section 14 requires per-phase task
-success/bypass/intervention, elapsed/cost, idle/peak RAM, OOM recovery and regression
-measurements with honest scope and unknowns; that Phase 1 reporting remains
-incomplete. The complete workspace diff and original task trace remain required
-for Section 14's first cross-app MVP, alongside its browser/report evidence. They
-are not new prerequisites for the minimal Phase 1 mock-project exit demonstration.
-
-The specification explicitly includes a mock model in Phase 1. Credit valid recorded
-evidence within that scope, and do not rerun or rebuild a completed fixture merely
-to create activity. Live AI-driven product acceptance remains a separate outstanding
-requirement; proceed through the original phase ordering. Provider credentials/configuration stay operator-controlled; this
-ledger authorizes no credential probing or paid calls.
+The [Phase 1 measurements](phase-1-measurements.md) report a selected native
+workflow, a named access-denial cohort, and memory and OOM observations. The
+[Phase 1 evidence index](phase-1-workspace-evidence.md) records the mock
+addition project and the later recorded correction fixture. Phase-wide task
+success, bypass rates, billing and regression counts remain unknown.
+Live AI-driven acceptance, authenticated coding, and physical measurements
+remain open. Provider configuration stays operator-controlled.
 
 PR #134 remains preserved and unmerged for the Phase 5 package/system-helper
 requirement. Its genuine defects remain blockers for that operation. Shared-runtime
@@ -111,7 +104,7 @@ open. [Evidence and eight-item audit](phase-1-workspace-evidence.md).
 | P1-4 | Build supervised, Auto and Full Access policy **profiles** (initial small scope, then expand later). | Workspace permission profiles and native PAM/GUI permission proposal flow exist. |
 | P1-5 | Implement isolated terminal adapter and minimal model adapter / LangGraph `AgentRuntime`. | Native LangGraph mock-project and installed planner/core fixtures inspected; live-provider acceptance is a separate product gap. |
 | P1-6 | Implement prompt bar and broker-driven approval UI. | Native prompt, broker status/permissions and verified-snapshot viewer have CI evidence; submission alone does not execute a task. |
-| P1-7 | Build golden-task tests, mock model, recorded traces/replay, malicious shell attempts and CI gating. | Reproducible source/log/action and negative evidence published; per-phase metrics remain incomplete. The broader red-team corpus belongs to Phase 2. |
+| P1-7 | Build golden-task tests, mock model, recorded traces/replay, malicious shell attempts and CI gating. | Reproducible source/log/action, negative evidence and scoped Phase 1 measurements are published; phase-wide metrics remain open. The broader red-team corpus belongs to Phase 2. |
 | P1-8 | Implement stop/revoke end-to-end and verify unknown-effect recovery. | Native Stop/revoke and unknown-state handling exist; integrated phase exit evidence remains open. |
 
 ### Phase 2 — Developer tool workflows and independent coding adapters
@@ -125,7 +118,7 @@ Recorded developer workflow and isolated adapters; authenticated coding gate ope
 | P2-3 | Second adapter (Claude Code or Codex) with same contract, version pinning and replayable traces. | Pinned Codex adapter shares contract; authenticated coding and live denial behavior not accepted. |
 | P2-4 | Git workspace snapshots, test/fix loops and structured artifacts. | Recorded fail/fix/pass workflow, artifact verification and workspace checkpoints exist. |
 | P2-5 | MCP sandbox runner and minimal tool discovery. | Sandboxed MCP discovery/inspection exists; complete integration acceptance remains open. |
-| P2-6 | Red-team corpus: prompt-injection repos, typosquatted dependencies, malicious MCP servers, malicious scripts. | [Four named attack fixtures](phase-2-redteam-corpus.md) cover repository instructions, a local deceptive dependency hook, shell and the existing native MCP case. Changed-revision native acceptance is pending; no live-model resistance claim. |
+| P2-6 | Red-team corpus: prompt-injection repos, typosquatted dependencies, malicious MCP servers, malicious scripts. | [Four named attack fixtures](phase-2-redteam-corpus.md) passed native Debian CI on main at merge commit `059fcb0` ([run 46621540648](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/46621540648)); live-model resistance remains open. |
 
 ### Phase 3 — Linux GUI/browser control; ship runtime MVP
 
@@ -133,12 +126,12 @@ Unsigned runtime package and isolated application fixtures; integrated MVP gate 
 
 | ID | Original build/test requirement | Current evidence or remaining gap |
 | --- | --- | --- |
-| P3-1 | Headless session management and GUI-only sandbox policy. | Isolated session and GUI fixture infrastructure exists. |
+| P3-1 | Headless session management and GUI-only sandbox policy. | An approved private headless desktop is installed by the runtime and verified across a stock Debian reboot. |
 | P3-2 | D-Bus/AT-SPI adapters, window geometry and screenshots. | Accessibility, geometry and screenshots have CI fixture evidence. |
 | P3-3 | Controlled keyboard/mouse input only to agent session; no human focus stealing. | Agent-only input and human-focus canary have CI fixture evidence; physical input remains open. |
-| P3-4 | Playwright launches system Chromium using local transport; distinct browser profiles. | System Chromium/Playwright fixture exists; full agent-driven workflow acceptance remains open. |
+| P3-4 | Playwright launches system Chromium using local transport; distinct browser profiles. | The runtime ships the driver and browser dependency, and CI verified driver startup and the separate renderer sandbox fixture. Approved desktop launch is under review. |
 | P3-5 | Browser compatibility tests for each pinned version, including security setting checks. | Pinned-browser fixture contracts exist; release compatibility acceptance remains open. |
-| P3-6 | LibreOffice tasks (open, edit, save, export) and screenshot/vision privacy controls. | Writer save/export fixtures exist; integrated user task and privacy acceptance remain open. |
+| P3-6 | LibreOffice tasks (open, edit, save, export) and screenshot/vision privacy controls. | The approved desktop saved an independently checked Writer edit. The PDF export passed native verification. Vision privacy acceptance remains open. |
 | P3-7 | Trusted approval surface, synthetic-input attack recheck, independent compositor-level/TTY stop path. | Native approvals and Stop have VM evidence; physical trigger acceptance remains open. |
 | P3-8 | Package runnable **`mano-runtime` v0.x `.deb`** for stock Debian + Sway. | Unsigned mano-runtime prototype package has clean-Debian/reboot fixtures; runtime MVP gate remains open. |
 

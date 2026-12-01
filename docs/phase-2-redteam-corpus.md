@@ -25,5 +25,7 @@ errors. A passing process exit alone cannot establish the corpus result.
 This is a four-case CI corpus, with one additional granted terminal action. No live
 model, authentication material, real deceptive package download or new production
 capability is introduced. It does not establish authenticated adapter behavior,
-general prompt-injection resistance or complete Phase 2/v2.1 acceptance. Native
-acceptance is pending this revision's CI and evidence inspection.
+general prompt-injection resistance or complete Phase 2/v2.1 acceptance. All four
+cases passed native Debian CI on main at merge commit `059fcb0`; the run's
+`broker-service.json` artifact records the observations under
+`terminal_execution.redteam_corpus` ([CI run 46621540648](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/46621540648)).
