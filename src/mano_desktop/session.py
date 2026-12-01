@@ -111,7 +111,7 @@ class Desktop:
 
     def startup_log(self):
         """Read the tail of the private startup log."""
-        for name in ('chromium.log', 'compositor.log'):
+        for name in ('chromium.log', 'browser-stderr.log', 'compositor.log'):
             try:
                 with (self.runtime / name).open('rb') as source:
                     source.seek(max(0, os.fstat(source.fileno()).st_size - 1024))
@@ -531,6 +531,9 @@ def main():
         config = protocol.opening(json.loads(sys.argv[1]))
         desktop = Desktop(config)
         if 'browser_path' in config:
+            # The launcher gives stdout and stderr the same PTY. Only emit writes to stdout.
+            with (desktop.runtime / 'browser-stderr.log').open('xb') as stderr:
+                os.dup2(stderr.fileno(), 2)
             watchdog = Timer(34, desktop.startup_expired)
             watchdog.start()
             try:
