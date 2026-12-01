@@ -187,7 +187,7 @@ class Desktop:
             )
             self.browser.callback(browser.close)
             self.startup_step = 'Chromium page creation'
-            self.page = browser.new_page()
+            self.page = browser.new_page(no_viewport=True)
             self.page.set_default_timeout(2500)
             self.browser_url = document.as_uri()
             self.startup_step = 'approved page load'
