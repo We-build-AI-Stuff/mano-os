@@ -29,9 +29,11 @@ seccomp and the externally owned task guard. It uses the existing task sandbox;
 ordinary terminal and Writer sessions retain the default namespace restrictions.
 Browser mode permits additional user, PID and network namespaces inside the
 task sandbox so Chromium can initialize its own renderer sandbox. The browser
-guard checks that the process filesystem belongs to a fresh PID namespace,
-hides global process controls, and permits writes needed for child identity
-maps. The task retains its filesystem policy and network restrictions.
+guard checks that `/proc` belongs to a fresh PID namespace and allows writes
+across that private mount so Chromium can set up child identity maps.
+Bubblewrap masks `/proc/sys`, `/proc/irq`, `/proc/bus`, and
+`/proc/sysrq-trigger`. Kernel permissions still apply to individual files.
+The other filesystem and network restrictions remain in force.
 Every control response remains untrusted and reports `effect_verified: false`.
 A screenshot checksum establishes its bytes, not whether a user goal succeeded.
 
@@ -95,5 +97,6 @@ Before semantic input, the worker checks that the page is still at its approved
 URL. The worker checks Chromium's command line, TCP listeners and the kernel
 filter count of each renderer.
 
-Native integration is under review in PR #165. CI reached Chromium's page creation and later observed a startup timeout.
-The worker now reports its startup diagnostics before cleanup. Browser task acceptance remains pending.
+Native integration is under review in PR #165. Debian CI reported repeated
+thread creation failures while opening a page. The browser-only thread
+budget is being tested in CI. Browser task acceptance remains pending.
