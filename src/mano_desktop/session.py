@@ -123,7 +123,8 @@ class Desktop:
     def startup_expired(self):
         """Report a hung startup and let the supervisor drain the task cgroup."""
         try:
-            report_startup_failure(f'Startup timed out at {self.startup_step}\n{self.startup_log()}')
+            tail = self.startup_log().encode('utf-8')[-768:].decode('utf-8', 'ignore')
+            report_startup_failure(f'Startup timed out at {self.startup_step}\n{tail}')
         finally:
             os._exit(1)
 

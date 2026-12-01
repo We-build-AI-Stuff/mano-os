@@ -111,6 +111,20 @@ class DesktopProtocolTests(unittest.TestCase):
                 self.assertEqual(converter.wait.call_count, 2)
                 save.assert_not_called()
 
+    def test_startup_deadline_preserves_phase_in_long_unicode_log(self):
+        output = io.BytesIO()
+        desktop = SimpleNamespace(startup_step='Chromium page creation',
+                                  startup_log=lambda: '😀' * 4096 + 'last line')
+        with (patch.object(session.sys, 'stdout', SimpleNamespace(buffer=output)),
+              patch.object(session.os, '_exit') as exit_worker):
+            session.Desktop.startup_expired(desktop)
+        exit_worker.assert_called_once_with(1)
+        response = protocol.decode(output.getvalue())
+        self.assertEqual(response['error'], 'startup-failed')
+        diagnostic = response['result']['diagnostic']
+        self.assertTrue(diagnostic.startswith('Startup timed out at Chromium page creation'))
+        self.assertTrue(diagnostic.endswith('last line'))
+
     def test_startup_failure_is_reported_before_browser_cleanup(self):
         output = io.BytesIO()
         worker = Mock()
