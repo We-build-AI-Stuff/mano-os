@@ -13,10 +13,38 @@ from mano_protocol.transport import CREDENTIALS, Peer, reply
 
 PATH = '/run/mano-broker/request.sock'
 OPERATIONS = {'request_approval', 'approval_status', 'propose', 'status', 'artifact_read',
+              'artifact_search',
               'model_result', 'file_result', 'terminal_output', 'terminal_output_read',
               'checkpoint_result', 'checkpoint_read', 'checkpoint_layout', 'restore_result',
               'package_catalog', 'package_install_review',
               'pty_status', 'pty_read', 'pty_write', 'pty_resize', 'pty_close', 'file_write_result'}
+
+
+def search_artifacts(client, *, task_id, query, after=None):
+    """Find saved artifact paths using the authenticated broker connection."""
+    from mano_protocol.actions import identifier, relative_path
+
+    identifier(task_id)
+    response = client(dict(schema_version='1.0', operation='artifact_search',
+                           body=dict(task_id=task_id, query=query, after=after)))
+    if response.get('schema_version') != '1.0' or response.get('ok') is not True:
+        raise ValueError('Artifact search denied')
+    result = response.get('search')
+    if (not isinstance(result, dict) or set(result) != {'task_id', 'matches', 'next_after'}
+            or result['task_id'] != task_id or not isinstance(result['matches'], list)
+            or len(result['matches']) > 2):
+        raise ValueError('Invalid artifact search response')
+    for item in result['matches']:
+        if not isinstance(item, dict) or set(item) != {'artifact_id', 'action_id', 'relative_path'}:
+            raise ValueError('Invalid artifact search match')
+        identifier(item['artifact_id'])
+        identifier(item['action_id'])
+        relative_path(item['relative_path'])
+    cursor = result['next_after']
+    if cursor is not None and (len(result['matches']) != 2
+                              or cursor != result['matches'][-1]['artifact_id']):
+        raise ValueError('Invalid artifact search cursor')
+    return result
 
 
 def terminal_output(client, *, task_id, action_id):
