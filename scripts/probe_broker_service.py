@@ -1134,6 +1134,9 @@ print(json.dumps(dict(default_handler_native_ack=True,task_id=None)))
     captured = rpc("control", dict(schema_version="1.0", operation="capture_artifact",
         body=dict(action_id=terminal_action["action"]["id"], path="live-result")), actor="root")
     assert captured["ok"] and captured["artifact"]["effect_verified"] is False
+    artifact_query = dict(schema_version="1.0", operation="artifact_read", body=dict(
+        task_id=terminal_task["task_id"], artifact_id=captured["artifact"]["artifact_id"],
+        offset=0, length=4096))
     artifact_search = dict(schema_version="1.0", operation="artifact_search", body=dict(
         task_id=terminal_task["task_id"], query="live-result", after=None))
     assert rpc("request", artifact_search, actor="mano-worker") == denied
