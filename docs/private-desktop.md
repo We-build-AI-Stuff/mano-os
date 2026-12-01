@@ -73,6 +73,12 @@ save with Control+S and capture the canvas. The VM fixture verifies the saved
 paragraphs independently and exports the ODT and screenshot for inspection.
 The native integration run verified both saved paragraphs in the exported ODT.
 
+An approved desktop can export its saved Writer document using
+`writer_export_pdf` with a new workspace-relative `.pdf` path. The worker
+converts the document in a fresh LibreOffice profile inside the task sandbox.
+The VM probe compares the exported text with the saved ODT and checks the
+file hash independently.
+
 ## Approved browser page
 
 A desktop proposal can include `browser_path`, a workspace-relative HTML path.
@@ -87,6 +93,5 @@ Before semantic input, the worker checks that the page is still at its approved
 URL. The worker checks Chromium's command line, TCP listeners and the kernel
 filter count of each renderer.
 
-Native integration is under review in PR #165. The latest completed run launched
-Chromium and failed when creating a page. The following run captures Chromium's
-own log to diagnose that crash. Browser task acceptance remains pending.
+Native integration is under review in PR #165. CI reached Chromium's page creation and later observed a startup timeout.
+The worker now reports its startup diagnostics before cleanup. Browser task acceptance remains pending.
