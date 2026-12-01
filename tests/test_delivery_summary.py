@@ -15,7 +15,7 @@ class DeliverySummaryTests(unittest.TestCase):
     def test_missing_reports_do_not_establish_any_journey_or_phase(self):
         with tempfile.TemporaryDirectory() as directory:
             result = summary.render(Path(directory), 'a'*40)
-        self.assertEqual(result.count('| Not established in collected reports |'), 6)
+        self.assertEqual(result.count('| Not established in collected reports |'), 8)
         self.assertIn('not an independent', result.replace('\n', ' '))
         self.assertIn('physical 8 GB performance', result)
 
@@ -71,6 +71,21 @@ class DeliverySummaryTests(unittest.TestCase):
         for value in ('main', 'a'*39, 'a'*40+'\nInjected', '<script>'):
             with self.assertRaises(ValueError):
                 summary.render(Path('/unused'), value)
+
+    def test_writer_and_artifact_search_require_both_positive_and_boundary_evidence(self):
+        desktop = dict(native_pam_required=True, writer_edit_independently_verified=True,
+                       writer_pdf_independently_verified=True)
+        terminal = dict(private_desktop=desktop, actual_task_artifact_search=True,
+                        other_task_artifact_search_denied=True)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'broker-service.json'
+            path.write_text(json.dumps(dict(terminal_execution=terminal)))
+            self.assertEqual(summary.render(root, 'a'*40).count('| Reported by fixture |'), 2)
+            del desktop['writer_pdf_independently_verified']
+            terminal['other_task_artifact_search_denied'] = False
+            path.write_text(json.dumps(dict(terminal_execution=terminal)))
+            self.assertNotIn('| Reported by fixture |', summary.render(root, 'a'*40))
 
     def test_overflow_and_deep_nesting_with_true_flags_do_not_establish_a_journey(self):
         prefix = (b'{"services_inactive_on_install":true,'
