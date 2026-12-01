@@ -76,7 +76,7 @@ def control(command, args, *, width, height, browser=False):
     fields = {
         'status': set(), 'close': set(), 'terminal': {'title'}, 'type': {'text'},
         'writer': {'path'}, 'key': {'key', 'modifiers'}, 'pointer': {'x', 'y', 'button'},
-        'writer_export_pdf': {'path'},
+        'writer_export_pdf': {'path'}, 'accessibility_tree': set(),
         'focus': {'window_id'}, 'screenshot': {'path'},
         'browser_click': {'name'}, 'browser_text': {'test_id'},
     }
