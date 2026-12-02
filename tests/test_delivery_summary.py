@@ -15,7 +15,7 @@ class DeliverySummaryTests(unittest.TestCase):
     def test_missing_reports_do_not_establish_any_journey_or_phase(self):
         with tempfile.TemporaryDirectory() as directory:
             result = summary.render(Path(directory), 'a'*40)
-        self.assertEqual(result.count('| Not established in collected reports |'), 9)
+            self.assertEqual(result.count('| Not established in collected reports |'), 10)
         self.assertIn('not an independent', result.replace('\n', ' '))
         self.assertIn('physical 8 GB performance', result)
 
@@ -83,6 +83,7 @@ class DeliverySummaryTests(unittest.TestCase):
             path.write_text(json.dumps(report))
             result = summary.render(root, 'a'*40)
             self.assertIn('private Chromium verification | Reported by fixture', result)
+            self.assertIn('Workspace API verified in private Chromium | Not established', result)
             for changed in (
                 report | dict(action_id=build['action_id']),
                 report | dict(screenshot={}),
@@ -92,6 +93,28 @@ class DeliverySummaryTests(unittest.TestCase):
             ):
                 path.write_text(json.dumps(changed))
                 self.assertIn('private Chromium verification | Not established',
+                              summary.render(root, 'a'*40))
+            build['stdout'] = 'website built\n'
+            test['stdout'] = 'website tests passed\n'
+            report['website']['api_sha256'] = 'a'*64
+            api = dict(action_id='a'*32, socket='private-api.sock', route='/api/value',
+                       changed_socket_denied=True,
+                       log=dict(metadata=dict(action_id='a'*32, return_code=0, reason='completed'),
+                                stdout='workspace API served /api/value\n'))
+            report.update(api=api, browser_trace=[dict(test_id='result', text='waiting'),
+                                                  dict(click='Verify'),
+                                                  dict(test_id='result', text='42')],
+                          browser_kernel_limits={'memory.max': '536870912', 'pids.max': '144',
+                                                 'cpu.max': '50000 100000'})
+            path.write_text(json.dumps(report))
+            self.assertIn('Workspace API verified in private Chromium | Reported by fixture',
+                          summary.render(root, 'a'*40))
+            for changed in (dict(api=api | dict(changed_socket_denied=False)),
+                            dict(api=api | dict(action_id=build['action_id'])),
+                            dict(browser_trace=report['browser_trace'][1:]),
+                            dict(browser_kernel_limits={'pids.max': 'max'})):
+                path.write_text(json.dumps(report | changed))
+                self.assertIn('Workspace API verified in private Chromium | Not established',
                               summary.render(root, 'a'*40))
 
     def test_revision_is_not_untrusted_markdown_or_an_approximate_branch_name(self):

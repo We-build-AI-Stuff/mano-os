@@ -489,8 +489,10 @@ finally:
 """, dict(task_id=context['task_id'], action_id=action_id), actor)
         assert result['stdout'] == marker + '\n'
         assert result['metadata']['return_code'] == 0
-        actions[step] = dict(action_id=action_id, output=result['metadata'])
-    return dict(actions=actions, html_sha256=hashlib.sha256(document.read_bytes()).hexdigest())
+        actions[step] = dict(action_id=action_id, output=result['metadata'],
+                             stdout=result['stdout'])
+    return dict(actions=actions, html_sha256=hashlib.sha256(document.read_bytes()).hexdigest(),
+                api_sha256=hashlib.sha256((workspace / 'private-api.py').read_bytes()).hexdigest())
 
 
 def packaged_private_browser(managed, password, boot, approvals):
@@ -530,6 +532,12 @@ print(json.dumps(proposal(task_id=context['task_id'],resource_id=context['resour
     assert api_action['ok'] and api_action['fresh']
     api_action_id = api_action['action']['id']
     wait(lambda: (workspace / 'private-api.sock').is_socket(), timeout=8)
+    launcher = Path('/sys/fs/cgroup/system.slice/mano-launcher.service')
+    before = launcher_resource_events(launcher)
+    opened = public('propose', proposed | dict(grant_id=grant), actor)
+    assert opened['ok'] and opened['fresh']
+    browser_action_id = opened['action']['id']
+    assert re.fullmatch(r'[0-9a-f]{32}', browser_action_id)
     program = """import json,sys,time
 from mano_core.broker import BrokerClient
 from mano_core.desktop import DesktopSession
@@ -550,11 +558,13 @@ try:
     assert browser['renderer_filters_verified'] is True and browser['local_pipe'] is True
     assert browser['renderer_filter_counts'] and all(
         count>browser['browser_filter_count'] for count in browser['renderer_filter_counts'])
-    assert desktop.command('browser_text', test_id='result')['result']['text']=='waiting'
+    initial=desktop.command('browser_text', test_id='result')['result']['text']
+    assert initial=='waiting'
     desktop.command('browser_click', name='Verify')
     deadline=time.monotonic()+5
     while time.monotonic()<deadline:
-        if desktop.command('browser_text', test_id='result')['result']['text']=='42':
+        observed=desktop.command('browser_text', test_id='result')['result']['text']
+        if observed=='42':
             break
         time.sleep(.15)
     else:
@@ -562,13 +572,32 @@ try:
     image=desktop.command('screenshot', path='private-browser.png')['result']
     desktop.command('close')
     print(json.dumps(dict(action_id=desktop.transport.action_id, status=status,
-                          locator_text='42', screenshot=image)))
+                          locator_text=observed, screenshot=image,
+                          browser_trace=[dict(test_id='result', text=initial),
+                                         dict(click='Verify'),
+                                         dict(test_id='result', text=observed)])))
 finally:
     if not desktop.closed:
         desktop.stop()
 """
-    launcher = Path('/sys/fs/cgroup/system.slice/mano-launcher.service')
-    before = launcher_resource_events(launcher)
+    group = launcher / ('task-' + browser_action_id)
+    expected_limits = {'memory.max': str(proposed['args']['memory_bytes']),
+                       'pids.max': str(proposed['args']['pids']),
+                       'cpu.max': f"{proposed['args']['cpu_percent'] * 1000} 100000"}
+
+    def read_limits():
+        try:
+            return {name: (group / name).read_text().strip()
+                    for name in ('memory.max', 'pids.max', 'cpu.max')}
+        except FileNotFoundError:
+            return None
+
+    # Preserve the browser startup diagnostic if the cgroup drains before sampling.
+    deadline = time.monotonic() + 8
+    limits = read_limits()
+    while limits != expected_limits and time.monotonic() < deadline:
+        time.sleep(.1)
+        limits = read_limits()
     try:
         report = python(program, [proposed, grant], actor, timeout=70)
     except (subprocess.SubprocessError, ValueError):
@@ -583,11 +612,13 @@ finally:
     pixels = image.read_bytes()
     assert pixels.startswith(b'\x89PNG\r\n\x1a\n')
     assert hashlib.sha256(pixels).hexdigest() == report['screenshot']['sha256']
-    assert re.fullmatch(r'[0-9a-f]{32}', report['action_id'])
-    group = launcher / ('task-' + report['action_id'])
+    assert report['action_id'] == browser_action_id
+    assert limits == expected_limits, (limits, expected_limits)
     wait(lambda: not group.exists(), timeout=8)
     assert hashlib.sha256((workspace / 'private-browser.html').read_bytes()).hexdigest() == (
         site['html_sha256'])
+    assert hashlib.sha256((workspace / 'private-api.py').read_bytes()).hexdigest() == (
+        site['api_sha256'])
     api_query = dict(task_id=context['task_id'], action_id=api_action_id)
     wait(lambda: public('status', api_query, actor)['action']['state'] == 'done', timeout=8)
     assert not (workspace / 'private-api.sock').exists()
@@ -605,7 +636,8 @@ finally:
     assert api_log['metadata']['return_code'] == 0
     report['api'] = dict(action_id=api_action_id, socket='private-api.sock',
                          route='/api/value', changed_socket_denied=True, log=api_log)
-    report.update(website=site, changed_page_denied=True, descendants_drained=True)
+    report.update(website=site, changed_page_denied=True, descendants_drained=True,
+                  browser_kernel_limits=limits)
     report['summary'] = 'Built and tested the site and API, then verified the result in Chromium.'
     (OUT / 'stock-private-browser.png').write_bytes(pixels)
     (OUT / 'stock-private-browser.json').write_text(json.dumps(report, indent=2) + '\n')
