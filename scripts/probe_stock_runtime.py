@@ -1,6 +1,8 @@
 """Clean-image install and real reboot witness. No product source is copied to this VM."""
 
 import argparse
+import base64
+import difflib
 import hashlib
 import json
 import os
@@ -640,7 +642,87 @@ finally:
                   browser_kernel_limits=limits)
     report['summary'] = 'Built and tested the site and API, then verified the result in Chromium.'
     (OUT / 'stock-private-browser.png').write_bytes(pixels)
-    (OUT / 'stock-private-browser.json').write_text(json.dumps(report, indent=2) + '\n')
+    report_path = OUT / 'stock-private-browser.json'
+    report_path.write_text(json.dumps(report, indent=2) + '\n')
+    report['verified_result'] = publish_browser_result(managed, password, approvals, report)
+    report_path.write_text(json.dumps(report, indent=2) + '\n')
+
+
+def publish_browser_result(managed, password, approvals, browser):
+    """Publish the fixed demo through the same snapshot client used by the human prompt."""
+    context = managed['context']
+    actor = managed['caller_name']
+    workspace = Path(managed['workspace'])
+    changes = []
+    for name, field in (('private-browser.html', 'html_sha256'),
+                        ('private-api.py', 'api_sha256')):
+        data = (workspace / name).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == browser['website'][field]
+        source = data.decode()
+        lines = source.splitlines(keepends=True)
+        changes.extend(difflib.unified_diff([], lines, fromfile='/dev/null', tofile='b/' + name))
+        if not source.endswith('\n'):
+            changes.append('\n\\ No newline at end of file\n')
+    patch = ''.join(changes).encode()
+    patch_digest = hashlib.sha256(patch).hexdigest()
+    actions = browser['website']['actions']
+    trace = browser['browser_trace']
+    content = ('Workspace API and website report\n\n'
+               'Built private-browser.html and private-api.py.\n'
+               f"Build {actions['build']['action_id']} passed.\n"
+               f"Unit tests {actions['test']['action_id']} passed.\n"
+               f"API {browser['api']['action_id']} served {browser['api']['route']}.\n"
+               f"Chromium {browser['action_id']} showed {trace[0]['text']}, "
+               f"then {trace[2]['text']} after selecting {trace[1]['click']}.\n"
+               f"Workspace diff SHA-256 {patch_digest}\n").encode()
+    filename = 'workspace-app-report.txt'
+    digest = hashlib.sha256(content).hexdigest()
+    program = ('from pathlib import Path\n'
+               f'with Path({filename!r}).open("xb") as output:\n'
+               f'    output.write({content!r})\n')
+    proposal = dict(schema_version='1.0', task_id=context['task_id'],
+                    resource_id=context['resource_id'], capability='terminal.run',
+                    args=dict(argv=['/usr/bin/python3', '-I', '-c', program], cwd='.',
+                              timeout_seconds=15),
+                    idempotency_key='stock-private-site-report',
+                    reason='Save the website and API verification report')
+    grant, _ = approvals.approval(managed, proposal, password, artifact_contract=dict(
+        path=filename, sha256=digest, size=len(content)))
+    action = approvals.public('propose', proposal | dict(grant_id=grant), actor)
+    assert action['ok'] and action['fresh']
+    action_id = action['action']['id']
+    status = dict(task_id=context['task_id'], action_id=action_id)
+    wait(lambda: approvals.public('status', status, actor)['action']['state'] == 'done')
+    artifact = python("""import json,sys
+from mano_broker.task_factory import control_request
+action_id,path=json.load(sys.stdin)
+artifact=control_request('capture_artifact',dict(action_id=action_id,path=path))['artifact']
+checked=control_request('check_artifact_contract',dict(action_id=action_id,
+                      artifact_id=artifact['artifact_id']))['verification']
+assert checked==dict(action_id=action_id,verified=True,predicate='exact-file-v1')
+print(json.dumps(artifact))
+""", [action_id, filename])
+    preview = python("""import json,sys
+from mano_prompt.results import display,read_result
+value=read_result(json.load(sys.stdin))
+_,content=display(value)
+print(json.dumps(dict(value=value,content=content)))
+""", managed['prompt_id'], ACTOR)
+    assert preview['value']['prompt']['task_id'] == context['task_id']
+    snapshot = preview['value']['result']
+    assert snapshot['artifact_id'] == artifact['artifact_id'] and snapshot['action_id'] == action_id
+    assert snapshot['path'] == filename and snapshot['sha256'] == digest
+    assert not snapshot['truncated']
+    assert base64.b64decode(snapshot['data'], validate=True) == content
+    assert preview['content'].encode() == content and (workspace / filename).read_bytes() == content
+    journal = approvals.public('status', status, actor)['action']
+    assert journal['id'] == action_id and journal['task_id'] == context['task_id']
+    assert journal['state'] == 'done' and journal['exit_code'] == 0 and journal['verified'] == 1
+    (OUT / filename).write_bytes(content)
+    (OUT / 'stock-workspace-app.diff').write_bytes(patch)
+    return dict(path=filename, sha256=digest, workspace_diff_sha256=patch_digest,
+                artifact_id=artifact['artifact_id'], action_id=action_id,
+                journal=journal, native_human_preview_verified=True)
 
 
 def launcher_resource_events(group):
