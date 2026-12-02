@@ -2385,6 +2385,8 @@ print(json.dumps(dict(generation=state.generation,latched=state.latched)))
                for item in stopped_snapshot["actions"])
     assert any(item["approval_id"] == pending_revoke["approval_id"]
                and item["state"] == "revoked" for item in stopped_snapshot["approvals"])
+    assert stopped_snapshot["workflow"]["state"] == "revoked"
+    terminal_report["human_recorded_workflow_status"]["native_stop"] = stopped_snapshot["workflow"]
     terminal_report["human_task_snapshot_stop_unknown_and_revoked"] = True
     private_denial = """import array,json,os,sys
 from mano_broker.launch_client import Client

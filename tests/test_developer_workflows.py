@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from mano_broker.approvals import Approvals
 from mano_broker.control import dispatch_control
@@ -13,11 +13,13 @@ from mano_broker.developer_workflows import register, status
 from mano_broker.ipc import Peer
 from mano_broker.prompts import Prompts
 from mano_broker.protocol import ActionRequest, canonical
+from mano_broker.runtime import Runtime
 from mano_broker.state import Denied, State
 from mano_broker.terminal_output import persist
 from mano_broker.verifier import check, declare
 from mano_prompt.intake import Intake
 from mano_protocol.plans import proposal
+from mano_protocol.stop_state import Snapshot
 from mano_protocol.workflows import operation_key
 
 
@@ -214,6 +216,8 @@ class RecordedDeveloperTests(unittest.TestCase):
         self.effect(1, unknown=True)
         packet = canonical(dict(schema_version="1.0", operation="human_task_status",
             body=dict(human_uid=1002, prompt_id=prompt["id"]))).encode()
+        self.runtime.stop_reader = Mock(return_value=Snapshot(0, False))
+        self.runtime.sync_stop = lambda: Runtime.sync_stop(self.runtime)
         before = self.state.db.total_changes
         result = dispatch_control(self.state, packet, peer=Peer(1, 0, 0), now=12,
                                   boot_id="boot", runtime=self.runtime)["snapshot"]
@@ -228,6 +232,13 @@ class RecordedDeveloperTests(unittest.TestCase):
         forged = result | dict(workflow=result["workflow"] | dict(state="verified"))
         with self.assertRaises(ValueError):
             intake.update_snapshot(intake.token(), forged)
+        self.runtime.stop_reader.return_value = Snapshot(1, True)
+        self.assertFalse(self.state.meta("latched"))
+        stopped = dispatch_control(self.state, packet, peer=Peer(1, 0, 0), now=13,
+                                   boot_id="boot", runtime=self.runtime)["snapshot"]
+        self.assertEqual(stopped["workflow"]["state"], "revoked")
+        self.assertEqual(self.state.meta("native_generation"), 1)
+        self.assertEqual(self.state.db.execute("SELECT count(*) FROM actions").fetchone()[0], 2)
 
     def test_changed_output_or_unexpected_exit_halts(self):
         self.effect(0)
