@@ -13,18 +13,27 @@ transport and its durable input journal. A lost or partial acknowledgement makes
 the SDK refuse further desktop input; it never automatically repeats a command.
 Native Stop remains independent of this SDK and kills the owned task cgroup.
 
-Each desktop is limited to 512 MiB, 96 processes and 50 percent of one CPU, with
-a maximum lifetime of 120 seconds. The approved request may lower these limits.
+Each desktop is limited to 512 MiB and 50 percent of one CPU, with a maximum
+lifetime of 120 seconds. The process and thread ceiling is 96 for a standard
+desktop and 144 for an approved browser desktop. The request may lower these
+limits.
 Only one desktop may occupy the launcher, and the existing total of two task
 groups remains. Ordinary terminal ceilings remain 128 MiB, 24 processes and
-20 percent CPU. The launcher parent now allows 768 MiB, 160 processes and one CPU
+20 percent CPU. The launcher parent allows 768 MiB, 192 processes and threads, and one CPU
 to accommodate one desktop, one ordinary task and its control process.
 
 The runtime package installs the fixed worker and protocol read-only under
 `/usr/lib/mano-desktop` and depends on Sway, Foot, grim, wtype,
 `libreoffice-writer` and `libreoffice-gtk3`. Worker startup requires an unprivileged Linux user namespace, no capabilities, NoNewPrivileges,
 seccomp and the externally owned task guard. It uses the existing task sandbox;
-it adds no network, host bus, host display, device or nested namespace exception.
+ordinary terminal and Writer sessions retain the default namespace restrictions.
+Browser mode permits additional user, PID and network namespaces inside the
+task sandbox so Chromium can initialize its own renderer sandbox. The browser
+guard checks that `/proc` belongs to a fresh PID namespace and allows writes
+across that private mount so Chromium can set up child identity maps.
+Bubblewrap masks `/proc/sys`, `/proc/irq`, `/proc/bus`, and
+`/proc/sysrq-trigger`. Kernel permissions still apply to individual files.
+The other filesystem and network restrictions remain in force.
 Every control response remains untrusted and reports `effect_verified: false`.
 A screenshot checksum establishes its bytes, not whether a user goal succeeded.
 
@@ -73,3 +82,21 @@ An approved desktop can export its saved Writer document using
 converts the document in a fresh LibreOffice profile inside the task sandbox.
 The VM probe compares the exported text with the saved ODT and checks the
 file hash independently.
+
+## Approved browser page
+
+A desktop proposal can include `browser_path`, a workspace-relative HTML path.
+That path is part of the exact human approval. Changing it requires another
+approval. Browser mode starts system Chromium with a fresh Playwright profile
+on the private Wayland output and uses a local pipe for automation.
+
+Browser sessions provide `browser_click` for an exact button name and
+`browser_text` for an element's test ID, alongside status, screenshot and close.
+The SDK and worker reject terminal launches and raw desktop input in this mode.
+Before semantic input, the worker checks that the page is still at its approved
+URL. The worker checks Chromium's command line, TCP listeners and the kernel
+filter count of each renderer.
+
+Native integration is under review in PR #165. Debian CI reported repeated
+thread creation failures while opening a page. The browser-only thread
+budget is being tested in CI. Browser task acceptance remains pending.

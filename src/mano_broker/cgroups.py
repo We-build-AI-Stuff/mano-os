@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from .limits import DesktopLimits, Limits
+from .limits import BrowserDesktopLimits, DesktopLimits, Limits
 from .protocol import identifier
 from .state import Denied
 
@@ -115,7 +115,7 @@ class Manager:
             limits = Limits()
         if not isinstance(limits, Limits):
             raise Denied("Typed kernel limits required")
-        if type(limits) not in {Limits, DesktopLimits}:
+        if type(limits) not in {Limits, DesktopLimits, BrowserDesktopLimits}:
             raise Denied("Unknown kernel limit profile")
         limits = type(limits).parse(limits.body())
         if isinstance(limits, DesktopLimits) and any(
