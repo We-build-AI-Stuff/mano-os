@@ -4,7 +4,9 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import signal
+import socket
 import stat
 import struct
 import subprocess
@@ -14,6 +16,7 @@ import time
 from contextlib import ExitStack, suppress
 from pathlib import Path
 from threading import Timer
+from urllib.parse import urlsplit
 
 
 def require_task_context():
@@ -81,6 +84,51 @@ def process_security(pid):
     lines = Path(f'/proc/{pid}/status').read_text().splitlines()
     status = dict(line.split(':', 1) for line in lines if ':' in line)
     return tuple(int(status[key]) for key in ('Seccomp', 'NoNewPrivs', 'Seccomp_filters'))
+
+
+def read_workspace_api(protocol, endpoint, path):
+    """Read one JSON reply from the same task UID on its approved pathname socket."""
+    info = endpoint.lstat()
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid():
+        raise PermissionError('Expected the approved task-owned API socket')
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as api:
+        api.settimeout(.75)
+        api.connect(str(endpoint))
+        credentials = api.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
+        _, uid, _ = struct.unpack('3i', credentials)
+        if uid != os.geteuid():
+            raise PermissionError('Workspace API peer belongs to a different UID')
+        api.sendall(json.dumps(dict(method='GET', path=path)).encode() + b'\n')
+        body, _, flags, _ = api.recvmsg(protocol.MAX_FRAME)
+        if flags & socket.MSG_TRUNC:
+            raise ValueError('Workspace API response exceeds its packet limit')
+        protocol.decode(body)
+        return body
+
+
+def route_workspace_site(route, *, protocol, page, endpoint):
+    """Serve one approved HTML page and GET requests at a synthetic origin."""
+    url = urlsplit(route.request.url)
+    if (route.request.method != 'GET'
+            or f'{url.scheme}://{url.netloc}' != protocol.WORKSPACE_WEB_ORIGIN
+            or url.query or url.fragment):
+        route.abort()
+        return
+    headers = {'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store'}
+    if url.path == '/':
+        route.fulfill(status=200, body=page,
+                      content_type='text/html; charset=utf-8', headers=headers)
+        return
+    if not re.fullmatch(r'/api/[a-z0-9][a-z0-9_-]{0,63}', url.path):
+        route.abort()
+        return
+    try:
+        body = read_workspace_api(protocol, endpoint, url.path)
+    except (OSError, ValueError, RecursionError):
+        route.fulfill(status=502, body=b'{"error":"workspace API unavailable"}',
+                      content_type='application/json', headers=headers)
+        return
+    route.fulfill(status=200, body=body, content_type='application/json', headers=headers)
 
 
 class Desktop:
@@ -191,9 +239,20 @@ class Desktop:
             )
             self.browser.callback(browser.close)
             self.startup_step = 'Chromium page creation'
-            self.page = browser.new_page(no_viewport=True)
+            api_socket = self.config.get('browser_api_socket')
+            options = {'service_workers': 'block'} if api_socket is not None else {}
+            self.page = browser.new_page(no_viewport=True, **options)
             self.page.set_default_timeout(2500)
             self.browser_url = document.as_uri()
+            if api_socket is not None:
+                with document.open('rb') as source:
+                    html = source.read(65537)
+                if len(html) > 65536:
+                    raise ValueError('Workspace API page exceeds its byte limit')
+                endpoint = Path('/workspace') / api_socket
+                self.page.route('**/*', lambda route: route_workspace_site(
+                    route, protocol=self.protocol, page=html, endpoint=endpoint))
+                self.browser_url = self.protocol.WORKSPACE_WEB_ORIGIN + '/'
             self.startup_step = 'approved page load'
             self.page.goto(self.browser_url, wait_until='domcontentloaded', timeout=8000)
             if self.page.url != self.browser_url:

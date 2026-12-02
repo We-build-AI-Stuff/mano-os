@@ -1,12 +1,14 @@
 import io
 import json
+import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from mano_desktop import accessibility, protocol, session
 
@@ -17,6 +19,55 @@ def configuration():
 
 
 class DesktopProtocolTests(unittest.TestCase):
+    def test_workspace_api_socket_requires_a_browser_page_and_workspace_basename(self):
+        browser = configuration() | {'browser_path': 'index.html'}
+        good = browser | {'browser_api_socket': 'demo.sock'}
+        self.assertEqual(protocol.opening(good), good)
+        for bad in (configuration() | {'browser_api_socket': 'demo.sock'},
+                    *(browser | {'browser_api_socket': endpoint} for endpoint in
+                      ('/run/demo.sock', 'nested/test.sock', '../demo.sock', '.hidden.sock'))):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                protocol.opening(bad)
+
+    def test_workspace_site_only_routes_gets_to_the_approved_page_and_api(self):
+        origin = protocol.WORKSPACE_WEB_ORIGIN
+        endpoint = Path('/workspace/demo.sock')
+        for address, method in ((origin + '/api/value', 'POST'),
+                                (origin + '/api/value?q=1', 'GET'),
+                                (origin + '/api/%76alue', 'GET'),
+                                ('http://elsewhere.invalid/api/value', 'GET')):
+            route = Mock(request=SimpleNamespace(url=address, method=method))
+            with patch.object(session, 'read_workspace_api') as read:
+                session.route_workspace_site(route, protocol=protocol, page=b'page',
+                                             endpoint=endpoint)
+            route.abort.assert_called_once_with()
+            read.assert_not_called()
+        route = Mock(request=SimpleNamespace(url=origin + '/api/value', method='GET'))
+        with patch.object(session, 'read_workspace_api', return_value=b'{"value":42}\n') as read:
+            session.route_workspace_site(route, protocol=protocol, page=b'page', endpoint=endpoint)
+        read.assert_called_once_with(protocol, endpoint, '/api/value')
+        self.assertEqual(route.fulfill.call_args.kwargs['body'], b'{"value":42}\n')
+        self.assertEqual(route.fulfill.call_args.kwargs['status'], 200)
+
+    def test_workspace_api_rejects_wrong_uid_and_truncated_packets(self):
+        endpoint = Mock()
+        endpoint.lstat.return_value = SimpleNamespace(st_mode=stat.S_IFSOCK, st_uid=1001)
+        connection = MagicMock()
+        api = connection.__enter__.return_value
+        api.getsockopt.return_value = struct.pack('3i', 0, 1002, 1002)
+        api.recvmsg.return_value = (b'{"value":42}\n', [], session.socket.MSG_TRUNC, None)
+        with (patch.object(session.os, 'geteuid', return_value=1001),
+              patch.object(session.socket, 'SO_PEERCRED', 17, create=True),
+              patch.object(session.socket, 'socket', return_value=connection)):
+            with self.assertRaises(PermissionError):
+                session.read_workspace_api(protocol, endpoint, '/api/value')
+            api.sendall.assert_not_called()
+            api.getsockopt.return_value = struct.pack('3i', 0, 1001, 1001)
+            with self.assertRaises(ValueError):
+                session.read_workspace_api(protocol, endpoint, '/api/value')
+            self.assertEqual(json.loads(api.sendall.call_args.args[0]),
+                             {'method': 'GET', 'path': '/api/value'})
+
     def test_opening_cannot_select_host_sockets_commands_or_unbounded_resources(self):
         value = configuration()
         self.assertEqual(protocol.opening(value), value)

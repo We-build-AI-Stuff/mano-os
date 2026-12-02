@@ -86,6 +86,36 @@ def website_reported(report):
             and report.get('locator_text') == '42')
 
 
+def website_api_reported(report):
+    if not website_reported(report):
+        return False
+    website, api = report['website'], report.get('api')
+    if not reported(api, ('changed_socket_denied',)):
+        return False
+    action_id, log = api.get('action_id'), api.get('log')
+    if type(action_id) is not str or not re.fullmatch('[a-f0-9]{32}', action_id):
+        return False
+    existing = {step['action_id'] for step in website['actions'].values()}
+    if action_id == report['action_id'] or action_id in existing:
+        return False
+    metadata = log.get('metadata') if type(log) is dict else None
+    return (type(metadata) is dict and metadata.get('action_id') == action_id
+            and type(metadata.get('return_code')) is int and metadata['return_code'] == 0
+            and metadata.get('reason') == 'completed'
+            and api.get('socket') == 'private-api.sock' and api.get('route') == '/api/value'
+            and log.get('stdout') == 'workspace API served /api/value\n'
+            and type(website.get('api_sha256')) is str
+            and re.fullmatch('[a-f0-9]{64}', website['api_sha256']) is not None
+            and website['actions']['build'].get('stdout') == 'website built\n'
+            and website['actions']['test'].get('stdout') == 'website tests passed\n'
+            and report.get('browser_trace') == [{'test_id': 'result', 'text': 'waiting'},
+                                                {'click': 'Verify'},
+                                                {'test_id': 'result', 'text': '42'}]
+            and report.get('browser_kernel_limits') == {'memory.max': '536870912',
+                                                       'pids.max': '144',
+                                                       'cpu.max': '50000 100000'})
+
+
 def render(directory, revision):
     if not re.fullmatch('[a-f0-9]{40}', revision):
         raise ValueError('Exact Git revision required')
@@ -115,6 +145,8 @@ def render(directory, revision):
          'Recorded plans, four native approvals and exact-file snapshot; no live-model claim'),
         ('Website build, test, and private Chromium verification', website_reported(website),
          'Stock Debian with native approvals and a sandboxed browser'),
+        ('Workspace API verified in private Chromium', website_api_reported(website),
+         'Task-local socket, exact action IDs, browser observations and kernel resource limits'),
         ('Private Writer edit and PDF export', reported(desktop, (
             'native_pam_required', 'writer_edit_independently_verified',
             'writer_pdf_independently_verified')),
