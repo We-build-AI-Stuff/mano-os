@@ -97,6 +97,19 @@ Before semantic input, the worker checks that the page is still at its approved
 URL. The worker checks Chromium's command line, TCP listeners and the kernel
 filter count of each renderer.
 
-Native integration is under review in PR #165. Debian CI reported repeated
-thread creation failures while opening a page. The browser-only thread
-budget is being tested in CI. Browser task acceptance remains pending.
+The [Debian run for PR #165](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/46809456705)
+verified the static page, semantic input, renderer filters, and task cleanup.
+
+### Workspace API
+
+An exact desktop approval can also name `browser_api_socket`, a socket at
+the workspace root such as `private-api.sock`. A separately approved
+terminal action can serve that socket using Unix `SOCK_SEQPACKET`. The
+browser opens the approved HTML at `http://mano-workspace.invalid/`.
+The worker serves that page and forwards `GET /api/<name>` as a single
+newline-terminated JSON object with `method` and `path`. The service
+returns a single newline-terminated JSON object of at most 8192 bytes.
+
+The worker checks both the socket owner and the connected peer UID. It
+forwards neither browser headers nor request bodies. Other origins and
+HTTP methods are blocked, and the browser sandbox still denies TCP sockets.

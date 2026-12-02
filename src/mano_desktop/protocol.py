@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 
 WORKER = '/usr/lib/mano-desktop/session.py'
 MAX_FRAME = 8192
+WORKSPACE_WEB_ORIGIN = 'http://mano-workspace.invalid'
 MEMORY_MAX = 512 * 1024**2
 PIDS_MAX = 96
 BROWSER_PIDS_MAX = 144
@@ -36,7 +37,9 @@ def opening(value):
     fields = {
             'width', 'height', 'cwd', 'timeout_seconds', 'input_limit_bytes',
             'memory_bytes', 'pids', 'cpu_percent'}
-    if not isinstance(value, dict) or set(value) not in (fields, fields | {'browser_path'}):
+    browser_fields = fields | {'browser_path'}
+    if not isinstance(value, dict) or set(value) not in (
+            fields, browser_fields, browser_fields | {'browser_api_socket'}):
         raise ValueError('Unexpected desktop opening fields')
     integer(value['width'], 320, 1280)
     integer(value['height'], 240, 720)
@@ -49,6 +52,11 @@ def opening(value):
         raise ValueError('Desktop starts only in the allocated workspace')
     if 'browser_path' in value:
         workspace_path(value['browser_path'], '.html')
+    if 'browser_api_socket' in value:
+        socket_name = value['browser_api_socket']
+        if not isinstance(socket_name, str) or not re.fullmatch(
+                r'[a-z0-9][a-z0-9_-]{0,47}\.sock', socket_name):
+            raise ValueError('Expected a socket name at the workspace root')
     return dict(value)
 
 

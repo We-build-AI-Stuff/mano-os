@@ -12,7 +12,7 @@ from .pty import PTYSession
 def proposal(*, task_id, resource_id, key, reason, width=1024, height=720,
              timeout_seconds=120, input_limit_bytes=65536,
              memory_bytes=protocol.MEMORY_MAX, pids=None, cpu_percent=50,
-             browser_path=None):
+             browser_path=None, browser_api_socket=None):
     """Build the exact request that must be shown through native approval."""
     if pids is None:
         pids = protocol.BROWSER_PIDS_MAX if browser_path is not None else protocol.PIDS_MAX
@@ -23,6 +23,8 @@ def proposal(*, task_id, resource_id, key, reason, width=1024, height=720,
                            pids=pids, cpu_percent=cpu_percent))
     if browser_path is not None:
         value['args']['browser_path'] = browser_path
+    if browser_api_socket is not None:
+        value['args']['browser_api_socket'] = browser_api_socket
     ActionRequest.parse(canonical(value | dict(grant_id='0' * 32)).encode())
     return value
 
