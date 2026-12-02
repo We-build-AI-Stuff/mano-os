@@ -381,8 +381,39 @@ print(json.dumps(proposal(task_id=context['task_id'],resource_id=context['resour
     return report
 
 
+WORKSPACE_API_FIXTURE = """import json
+import os
+import socket
+from pathlib import Path
+
+def response(request):
+    if request != {"method": "GET", "path": "/api/value"}:
+        return {"error": "unknown endpoint"}
+    return {"value": 42}
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    path = Path("/workspace/private-api.sock")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as server:
+        server.settimeout(80)
+        server.bind(str(path))
+        try:
+            server.listen(1)
+            client, _ = server.accept()
+            with client:
+                client.settimeout(2)
+                request = json.loads(client.recv(8192))
+                result = response(request)
+                client.sendall(json.dumps(result).encode() + b"\\n")
+                assert result == {"value": 42}, request
+        finally:
+            path.unlink()
+    print("workspace API served /api/value")
+"""
+
+
 def build_private_website(managed, password, boot, approvals):
-    """Build and test a static site with separate approved terminal actions."""
+    """Build and test the site and its API with separate approved terminal actions."""
     actor = managed['caller_name']
     context = managed['context']
     workspace = Path(managed['workspace'])
@@ -391,14 +422,21 @@ def build_private_website(managed, password, boot, approvals):
 from pathlib import Path
 title = escape('mano private Chromium')
 page = f'<!doctype html><html><head><title>{title}</title></head><body>'
-page += '<button onclick="this.nextElementSibling.textContent=42">Verify</button>'
+page += (
+    '<button onclick="verify()">Verify</button>'
+    '<script>async function verify(){const r=await fetch("/api/value");'
+    'if(r.ok)document.querySelector("p").textContent=(await r.json()).value}</script>'
+)
 page += '<p data-testid="result">waiting</p></body></html>'
 with Path('private-browser.html').open('x') as stream:
     stream.write(page)
-print('website built')
 """
+    build += ("with Path('private-api.py').open('x') as stream:\n"
+              f"    stream.write({WORKSPACE_API_FIXTURE!r})\n")
+    build += "print('website built')\n"
     test = """from html.parser import HTMLParser
 from pathlib import Path
+from runpy import run_path
 class Site(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -410,6 +448,9 @@ site.feed(Path('private-browser.html').read_text())
 assert site.elements['p']['data-testid'] == 'result'
 assert 'onclick' in site.elements['button']
 assert {'html', 'head', 'title', 'body'} <= site.elements.keys()
+response = run_path('private-api.py')['response']
+assert response({'method':'GET','path':'/api/value'}) == {'value':42}
+assert 'error' in response({'method':'POST','path':'/api/value'})
 print('website tests passed')
 """
     assert not document.exists()
@@ -448,8 +489,10 @@ finally:
 """, dict(task_id=context['task_id'], action_id=action_id), actor)
         assert result['stdout'] == marker + '\n'
         assert result['metadata']['return_code'] == 0
-        actions[step] = dict(action_id=action_id, output=result['metadata'])
-    return dict(actions=actions, html_sha256=hashlib.sha256(document.read_bytes()).hexdigest())
+        actions[step] = dict(action_id=action_id, output=result['metadata'],
+                             stdout=result['stdout'])
+    return dict(actions=actions, html_sha256=hashlib.sha256(document.read_bytes()).hexdigest(),
+                api_sha256=hashlib.sha256((workspace / 'private-api.py').read_bytes()).hexdigest())
 
 
 def packaged_private_browser(managed, password, boot, approvals):
@@ -463,15 +506,38 @@ from mano_core.desktop import proposal
 context=json.load(sys.stdin)
 print(json.dumps(proposal(task_id=context['task_id'],resource_id=context['resource_id'],
  key='stock-private-browser',reason='Verify the workspace page in the private browser',
- browser_path='private-browser.html')))
+ browser_path='private-browser.html',browser_api_socket='private-api.sock')))
 """, managed['context'], actor)
     grant, view = approvals.approval(managed, proposed, password)
     assert view['boot_id'] == boot
     assert view['args']['browser_path'] == 'private-browser.html'
+    assert view['args']['browser_api_socket'] == 'private-api.sock'
     assert view['args']['pids'] == proposed['args']['pids'] == 144
     changed = proposed | dict(grant_id=grant, args=proposed['args'] |
                               dict(browser_path='different.html'))
     assert public('propose', changed, actor)['ok'] is False
+    changed_api = proposed | dict(grant_id=grant, args=proposed['args'] |
+                                  dict(browser_api_socket='other-api.sock'))
+    assert public('propose', changed_api, actor)['ok'] is False
+    context = managed['context']
+    api = dict(schema_version='1.0', task_id=context['task_id'],
+               resource_id=context['resource_id'], capability='terminal.run',
+               args=dict(argv=['/usr/bin/python3', '-I', '/workspace/private-api.py'],
+                         cwd='.', timeout_seconds=90),
+               idempotency_key='stock-private-site-serve',
+               reason='Serve the task-local website API')
+    api_grant, api_view = approvals.approval(managed, api, password)
+    assert api_view['boot_id'] == boot
+    api_action = public('propose', api | dict(grant_id=api_grant), actor)
+    assert api_action['ok'] and api_action['fresh']
+    api_action_id = api_action['action']['id']
+    wait(lambda: (workspace / 'private-api.sock').is_socket(), timeout=8)
+    launcher = Path('/sys/fs/cgroup/system.slice/mano-launcher.service')
+    before = launcher_resource_events(launcher)
+    opened = public('propose', proposed | dict(grant_id=grant), actor)
+    assert opened['ok'] and opened['fresh']
+    browser_action_id = opened['action']['id']
+    assert re.fullmatch(r'[0-9a-f]{32}', browser_action_id)
     program = """import json,sys,time
 from mano_core.broker import BrokerClient
 from mano_core.desktop import DesktopSession
@@ -492,19 +558,46 @@ try:
     assert browser['renderer_filters_verified'] is True and browser['local_pipe'] is True
     assert browser['renderer_filter_counts'] and all(
         count>browser['browser_filter_count'] for count in browser['renderer_filter_counts'])
-    assert desktop.command('browser_text', test_id='result')['result']['text']=='waiting'
+    initial=desktop.command('browser_text', test_id='result')['result']['text']
+    assert initial=='waiting'
     desktop.command('browser_click', name='Verify')
-    assert desktop.command('browser_text', test_id='result')['result']['text']=='42'
+    deadline=time.monotonic()+5
+    while time.monotonic()<deadline:
+        observed=desktop.command('browser_text', test_id='result')['result']['text']
+        if observed=='42':
+            break
+        time.sleep(.15)
+    else:
+        raise AssertionError('The workspace API did not update the browser result')
     image=desktop.command('screenshot', path='private-browser.png')['result']
     desktop.command('close')
     print(json.dumps(dict(action_id=desktop.transport.action_id, status=status,
-                          locator_text='42', screenshot=image)))
+                          locator_text=observed, screenshot=image,
+                          browser_trace=[dict(test_id='result', text=initial),
+                                         dict(click='Verify'),
+                                         dict(test_id='result', text=observed)])))
 finally:
     if not desktop.closed:
         desktop.stop()
 """
-    launcher = Path('/sys/fs/cgroup/system.slice/mano-launcher.service')
-    before = launcher_resource_events(launcher)
+    group = launcher / ('task-' + browser_action_id)
+    expected_limits = {'memory.max': str(proposed['args']['memory_bytes']),
+                       'pids.max': str(proposed['args']['pids']),
+                       'cpu.max': f"{proposed['args']['cpu_percent'] * 1000} 100000"}
+
+    def read_limits():
+        try:
+            return {name: (group / name).read_text().strip()
+                    for name in ('memory.max', 'pids.max', 'cpu.max')}
+        except FileNotFoundError:
+            return None
+
+    # Preserve the browser startup diagnostic if the cgroup drains before sampling.
+    deadline = time.monotonic() + 8
+    limits = read_limits()
+    while limits != expected_limits and time.monotonic() < deadline:
+        time.sleep(.1)
+        limits = read_limits()
     try:
         report = python(program, [proposed, grant], actor, timeout=70)
     except (subprocess.SubprocessError, ValueError):
@@ -519,13 +612,33 @@ finally:
     pixels = image.read_bytes()
     assert pixels.startswith(b'\x89PNG\r\n\x1a\n')
     assert hashlib.sha256(pixels).hexdigest() == report['screenshot']['sha256']
-    assert re.fullmatch(r'[0-9a-f]{32}', report['action_id'])
-    group = launcher / ('task-' + report['action_id'])
+    assert report['action_id'] == browser_action_id
+    assert limits == expected_limits, (limits, expected_limits)
     wait(lambda: not group.exists(), timeout=8)
     assert hashlib.sha256((workspace / 'private-browser.html').read_bytes()).hexdigest() == (
         site['html_sha256'])
-    report.update(website=site, changed_page_denied=True, descendants_drained=True)
-    report['summary'] = 'Built and tested the website, then verified its button in Chromium.'
+    assert hashlib.sha256((workspace / 'private-api.py').read_bytes()).hexdigest() == (
+        site['api_sha256'])
+    api_query = dict(task_id=context['task_id'], action_id=api_action_id)
+    wait(lambda: public('status', api_query, actor)['action']['state'] == 'done', timeout=8)
+    assert not (workspace / 'private-api.sock').exists()
+    api_log = python(
+        """import json,sys
+from mano_core.broker import BrokerClient,read_terminal_output
+client=BrokerClient()
+try:
+    output=read_terminal_output(client,**json.load(sys.stdin))
+    print(json.dumps(dict(metadata=output['metadata'],stdout=output['stdout'].decode())))
+finally:
+    client.close()
+""", api_query, actor)
+    assert api_log['stdout'] == 'workspace API served /api/value\n'
+    assert api_log['metadata']['return_code'] == 0
+    report['api'] = dict(action_id=api_action_id, socket='private-api.sock',
+                         route='/api/value', changed_socket_denied=True, log=api_log)
+    report.update(website=site, changed_page_denied=True, descendants_drained=True,
+                  browser_kernel_limits=limits)
+    report['summary'] = 'Built and tested the site and API, then verified the result in Chromium.'
     (OUT / 'stock-private-browser.png').write_bytes(pixels)
     (OUT / 'stock-private-browser.json').write_text(json.dumps(report, indent=2) + '\n')
 
