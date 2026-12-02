@@ -4,16 +4,22 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from mano_broker.approvals import Approvals
+from mano_broker.control import dispatch_control
 from mano_broker.developer import step as operator_step
 from mano_broker.developer_workflows import register, status
+from mano_broker.ipc import Peer
+from mano_broker.prompts import Prompts
 from mano_broker.protocol import ActionRequest, canonical
+from mano_broker.runtime import Runtime
 from mano_broker.state import Denied, State
 from mano_broker.terminal_output import persist
 from mano_broker.verifier import check, declare
+from mano_prompt.intake import Intake
 from mano_protocol.plans import proposal
+from mano_protocol.stop_state import Snapshot
 from mano_protocol.workflows import operation_key
 
 
@@ -198,6 +204,40 @@ class RecordedDeveloperTests(unittest.TestCase):
         self.effect(1, unknown=True)
         self.assertEqual(self.status()["status"], "unknown_effect")
         self.assertEqual(self.status()["index"], 1)
+        self.assertEqual(self.state.db.execute("SELECT count(*) FROM actions").fetchone()[0], 2)
+
+    def test_human_status_shows_stalled_workflow_without_disclosing_its_plan(self):
+        prompts = Prompts(self.state)
+        prompt = prompts.submit(human_uid=1002, request_key="a" * 32,
+                                prompt="Build the project", boot_id="boot")
+        prompts.claim(prompt["id"], human_uid=1002, boot_id="boot")
+        prompts.attach(prompt["id"], self.task, human_uid=1002, boot_id="boot")
+        self.effect(0)
+        self.effect(1, unknown=True)
+        packet = canonical(dict(schema_version="1.0", operation="human_task_status",
+            body=dict(human_uid=1002, prompt_id=prompt["id"]))).encode()
+        self.runtime.stop_reader = Mock(return_value=Snapshot(0, False))
+        self.runtime.sync_stop = lambda: Runtime.sync_stop(self.runtime)
+        before = self.state.db.total_changes
+        result = dispatch_control(self.state, packet, peer=Peer(1, 0, 0), now=12,
+                                  boot_id="boot", runtime=self.runtime)["snapshot"]
+        self.assertEqual(self.state.db.total_changes, before)
+        self.assertEqual(result["workflow"],
+                         dict(state="unknown_effect", step=2, total_steps=4))
+        self.assertNotIn("answer.py", canonical(result))
+        intake = Intake()
+        intake.select(result["prompt"])
+        intake.update_snapshot(intake.token(), result)
+        self.assertIn("step 2 of 4 · paused because the effect is uncertain", intake.display())
+        forged = result | dict(workflow=result["workflow"] | dict(state="verified"))
+        with self.assertRaises(ValueError):
+            intake.update_snapshot(intake.token(), forged)
+        self.runtime.stop_reader.return_value = Snapshot(1, True)
+        self.assertFalse(self.state.meta("latched"))
+        stopped = dispatch_control(self.state, packet, peer=Peer(1, 0, 0), now=13,
+                                   boot_id="boot", runtime=self.runtime)["snapshot"]
+        self.assertEqual(stopped["workflow"]["state"], "revoked")
+        self.assertEqual(self.state.meta("native_generation"), 1)
         self.assertEqual(self.state.db.execute("SELECT count(*) FROM actions").fetchone()[0], 2)
 
     def test_changed_output_or_unexpected_exit_halts(self):
