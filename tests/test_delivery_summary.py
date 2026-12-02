@@ -1,4 +1,5 @@
 """Presentation must distinguish recorded observations, missing data and release gates."""
+import hashlib
 import importlib.util
 import json
 import tempfile
@@ -15,7 +16,7 @@ class DeliverySummaryTests(unittest.TestCase):
     def test_missing_reports_do_not_establish_any_journey_or_phase(self):
         with tempfile.TemporaryDirectory() as directory:
             result = summary.render(Path(directory), 'a'*40)
-            self.assertEqual(result.count('| Not established in collected reports |'), 10)
+            self.assertEqual(result.count('| Not established in collected reports |'), 11)
         self.assertIn('not an independent', result.replace('\n', ' '))
         self.assertIn('physical 8 GB performance', result)
 
@@ -121,6 +122,32 @@ class DeliverySummaryTests(unittest.TestCase):
         for value in ('main', 'a'*39, 'a'*40+'\nInjected', '<script>'):
             with self.assertRaises(ValueError):
                 summary.render(Path('/unused'), value)
+
+    def test_human_result_requires_matching_files_journal_and_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = b'Workspace app report\n'
+            patch = b'--- /dev/null\n+++ b/site.html\n'
+            png = b'\x89PNG\r\n\x1a\nimage\n'
+            preview = hashlib.sha256(report).hexdigest()
+            publication = dict(action_id='1'*32, artifact_id='2'*32, sha256=preview,
+                native_human_preview_verified=True, path='workspace-app-report.txt',
+                workspace_diff_sha256=hashlib.sha256(patch).hexdigest(),
+                journal=dict(id='1'*32, task_id='3'*32, state='done', exit_code=0, verified=1))
+            window = dict(artifact_id='2'*32, task_id='3'*32, prompt_id='4'*32,
+                preview_sha256=preview, screenshot_sha256=hashlib.sha256(png).hexdigest(),
+                human_entry_preserved=True, human_focus_preserved=True,
+                focused_prompt_window_id=1, focus_scope='human Sway window')
+            (root/'workspace-app-report.txt').write_bytes(report)
+            (root/'stock-workspace-app.diff').write_bytes(patch)
+            (root/'stock-workspace-report-window.png').write_bytes(png)
+            self.assertTrue(summary.workspace_result_reported(root, publication, window))
+            for changed in (dict(task_id='5'*32), dict(artifact_id='6'*32),
+                            dict(preview_sha256='a'*64), dict(human_focus_preserved=False)):
+                self.assertFalse(summary.workspace_result_reported(root, publication,
+                                                                  window | changed))
+            (root/'stock-workspace-app.diff').write_bytes(b'wrong diff')
+            self.assertFalse(summary.workspace_result_reported(root, publication, window))
 
     def test_writer_and_artifact_search_require_both_positive_and_boundary_evidence(self):
         desktop = dict(native_pam_required=True, writer_edit_independently_verified=True,
