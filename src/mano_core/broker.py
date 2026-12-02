@@ -27,7 +27,8 @@ def search_artifacts(client, *, task_id, query, after=None):
     identifier(task_id)
     response = client(dict(schema_version='1.0', operation='artifact_search',
                            body=dict(task_id=task_id, query=query, after=after)))
-    if response.get('schema_version') != '1.0' or response.get('ok') is not True:
+    if (not isinstance(response, dict) or response.get('schema_version') != '1.0'
+            or response.get('ok') is not True):
         raise ValueError('Artifact search denied')
     result = response.get('search')
     if (not isinstance(result, dict) or set(result) != {'task_id', 'matches', 'next_after'}
@@ -45,6 +46,48 @@ def search_artifacts(client, *, task_id, query, after=None):
                               or cursor != result['matches'][-1]['artifact_id']):
         raise ValueError('Invalid artifact search cursor')
     return result
+
+
+def read_artifact(client, *, task_id, artifact_id, action_id, path, max_bytes=32768):
+    """Read a searched snapshot with a byte budget and verify its complete digest."""
+    from mano_protocol.actions import identifier, relative_path
+
+    binding = dict(task_id=identifier(task_id), artifact_id=identifier(artifact_id),
+                   action_id=identifier(action_id), relative_path=relative_path(path))
+    if type(max_bytes) is not int or not 0 <= max_bytes <= 8 * 1024**2:
+        raise ValueError('Invalid artifact byte budget')
+    data, saved = bytearray(), None
+    while True:
+        if data:
+            time.sleep(0.11)  # Stay below the broker request rate limit.
+        length = min(4096, max(1, max_bytes - len(data)))
+        response = client(dict(schema_version='1.0', operation='artifact_read',
+            body=dict(task_id=task_id, artifact_id=artifact_id, offset=len(data), length=length)))
+        if (not isinstance(response, dict) or response.get('schema_version') != '1.0'
+                or response.get('ok') is not True or type(response.get('eof')) is not bool
+                or not isinstance(response.get('data'), str)
+                or len(response['data']) > 4 * ((length + 2) // 3)):
+            raise ValueError('Invalid saved artifact response')
+        metadata = response.get('artifact')
+        if (not isinstance(metadata, dict)
+                or any(metadata.get(key) != value for key, value in binding.items())
+                or metadata.get('effect_verified') is not False
+                or type(metadata.get('size')) is not int or not 0 <= metadata['size'] <= max_bytes):
+            raise ValueError('Saved artifact identity or byte budget mismatch')
+        if saved is None:
+            saved = metadata.copy()
+        elif metadata != saved:
+            raise ValueError('Saved artifact metadata changed during read')
+        data_chunk = base64.b64decode(response['data'], validate=True)
+        end = len(data) + len(data_chunk)
+        if (len(data_chunk) != min(length, saved['size'] - len(data))
+                or response['eof'] != (end == saved['size'])):
+            raise ValueError('Invalid saved artifact chunk or end')
+        data.extend(data_chunk)
+        if response['eof']:
+            if hashlib.sha256(data).hexdigest() != saved.get('sha256'):
+                raise ValueError('Saved artifact digest mismatch')
+            return dict(metadata=saved, data=bytes(data))
 
 
 def terminal_output(client, *, task_id, action_id):
