@@ -67,7 +67,7 @@ def main():
         for node in tree():
             if node.getRoleName() in {"text", "entry", "text entry"}:
                 try:
-                    return node.queryEditableText()
+                    return node, node.queryEditableText()
                 except NotImplementedError:
                     pass
         return None
@@ -76,7 +76,7 @@ def main():
         match = re.search(r"^" + label + r": ([0-9a-f]{32})$", text(), re.MULTILINE)
         return match.group(1) if match else None
 
-    def capture(name):
+    def capture(name, title="Task permissions"):
         compositor = json.loads(
             subprocess.check_output(["swaymsg", "-r", "-t", "get_tree"], text=True, timeout=5)
         )
@@ -86,7 +86,7 @@ def main():
             for child in node.get("nodes", []) + node.get("floating_nodes", []):
                 yield from walk(child)
 
-        dialogs = [node for node in walk(compositor) if node.get("name") == "Task permissions"]
+        dialogs = [node for node in walk(compositor) if node.get("name") == title]
         assert len(dialogs) == 1 and dialogs[0]["visible"] and dialogs[0]["focused"]
         # Accessibility text can precede the compositor's final paint. Require settled
         # pixels, rather than accepting one transitional damage/animation frame.
@@ -102,7 +102,7 @@ def main():
             time.sleep(0.35)
         raise AssertionError("Stock GUI capture did not settle to consecutive identical frames")
 
-    assert wait(editable).setTextContents("Clean Debian runtime reboot witness")
+    assert wait(editable)[1].setTextContents("Clean Debian runtime reboot witness")
     click("Send")
     prompt_id = wait(lambda: identity("Request"))
     (ROOT / "received.json").write_text(json.dumps(dict(prompt_id=prompt_id)) + "\n")
@@ -152,6 +152,43 @@ def main():
         )
         + "\n"
     )
+    if args.duration == 900:
+        entry, editor = wait(editable)
+        canary = 'Human draft held while the private browser runs'
+        assert editor.setTextContents(canary)
+        assert entry.queryComponent().grabFocus()
+        wait(lambda: entry.getState().contains(pyatspi.STATE_FOCUSED))
+        (ROOT / 'workspace-report-canary-ready').touch()
+        ready = ROOT / 'workspace-report-ready.json'
+        wait(ready.is_file, timeout=240)
+        expected = json.loads(ready.read_text())
+        assert entry.getState().contains(pyatspi.STATE_FOCUSED)
+        draft = entry.queryText()
+        assert draft.getText(0, draft.characterCount) == canary
+        click('View verified result')
+        wait(lambda: f"Artifact: {expected['artifact_id']}" in text())
+
+        def preview_digest():
+            for node in tree():
+                if node.name == 'Result preview':
+                    content = node.queryText()
+                    if content.characterCount:
+                        displayed = content.getText(0, content.characterCount)
+                        return hashlib.sha256(displayed.encode()).hexdigest()
+            return None
+
+        observed = wait(preview_digest)
+        assert observed == expected['sha256'], observed
+        capture('workspace-report-window.png', 'Verified result')
+        click('Close result')
+        result_path = ROOT / 'workspace-report-window.json'
+        staging = result_path.with_suffix('.tmp')
+        staging.write_text(json.dumps(dict(prompt_id=prompt_id, task_id=task_id,
+            artifact_id=expected['artifact_id'], preview_sha256=observed,
+            human_entry_preserved=True, human_focus_preserved=True,
+            human_driver='isolated native GTK accessibility test', physical_input_provenance=None))
+            + '\n')
+        staging.replace(result_path)
 
 
 if __name__ == "__main__":

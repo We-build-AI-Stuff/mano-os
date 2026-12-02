@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import time
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -115,6 +116,7 @@ def baseline():
     (OUT / "stock-baseline.json").write_text(json.dumps(value, indent=2) + "\n")
 
 
+@contextmanager
 def gui(password, label):
     account = pwd.getpwnam(ACTOR)
     try:
@@ -233,7 +235,7 @@ def gui(password, label):
             (OUT / target).write_bytes(data)
             result["artifact_sha256"][target] = hashlib.sha256(data).hexdigest()
         (OUT / ("stock-gui-" + label + ".json")).write_text(json.dumps(result, indent=2) + "\n")
-        return managed, result
+        yield managed
     finally:
         if ipc is not None and proc.poll() is None:
             subprocess.run(
@@ -646,6 +648,7 @@ finally:
     report_path.write_text(json.dumps(report, indent=2) + '\n')
     report['verified_result'] = publish_browser_result(managed, password, approvals, report)
     report_path.write_text(json.dumps(report, indent=2) + '\n')
+    return report
 
 
 def publish_browser_result(managed, password, approvals, browser):
@@ -738,6 +741,28 @@ def launcher_resource_events(group):
     return events
 
 
+def verify_browser_result_window(managed, browser):
+    expected = browser['verified_result']
+    ready = RUNTIME / 'workspace-report-ready.json'
+    staging = ready.with_suffix('.tmp')
+    with staging.open('x') as stream:
+        json.dump(dict(sha256=expected['sha256'], artifact_id=expected['artifact_id']), stream)
+    staging.replace(ready)
+    result_path = RUNTIME / 'workspace-report-window.json'
+    wait(result_path.is_file, timeout=35)
+    result = json.loads(result_path.read_text())
+    assert result['prompt_id'] == managed['prompt_id']
+    assert result['task_id'] == managed['context']['task_id']
+    assert result['preview_sha256'] == expected['sha256']
+    assert result['artifact_id'] == expected['artifact_id']
+    assert result['human_entry_preserved'] is True and result['human_focus_preserved'] is True
+    screenshot = (RUNTIME / 'workspace-report-window.png').read_bytes()
+    assert screenshot.startswith(b'\x89PNG\r\n\x1a\n') and len(screenshot) <= 4 * 1024**2
+    result['screenshot_sha256'] = hashlib.sha256(screenshot).hexdigest()
+    (OUT / 'stock-workspace-report-window.png').write_bytes(screenshot)
+    (OUT / 'stock-workspace-report-window.json').write_text(json.dumps(result, indent=2) + '\n')
+
+
 def phase(after_reboot):
     if not after_reboot:
         denied_code, denied_output = native_terminal("mano_runtime.recovery", ("create",))
@@ -794,8 +819,11 @@ def phase(after_reboot):
         assert boot == original["boot_id"] and not PRIVATE.exists()
     password = secrets.token_hex(24)
     command("chpasswd", input=ACTOR + ":" + password + "\n")
+    gui_sessions = ExitStack()
     try:
-        managed, result = gui(password, "after" if after_reboot else "before")
+        managed = gui_sessions.enter_context(gui(password, "after" if after_reboot else "before"))
+        if after_reboot:
+            gui_sessions.close()
         mock_effect(managed, "after-reboot" if after_reboot else "before-reboot")
         restoration = PoweroffRestore(python, public, query, ACTOR)
         from probe_package_plans import CLIENT as package_client
@@ -880,7 +908,10 @@ except PermissionError:
         if not after_reboot:
             saved_source = restoration.before(managed, password)
             packaged_private_desktop(managed, password, label, boot, restoration)
-            packaged_private_browser(managed, password, boot, restoration)
+            wait((RUNTIME / 'workspace-report-canary-ready').is_file, timeout=35)
+            browser = packaged_private_browser(managed, password, boot, restoration)
+            verify_browser_result_window(managed, browser)
+            gui_sessions.close()
             proposal = dict(
                 schema_version="1.0",
                 task_id=managed["context"]["task_id"],
@@ -968,7 +999,10 @@ print(json.dumps(dict(generation=value.generation,latched=value.latched)))
             (OUT / "stock-runtime-reboot.json").write_text(json.dumps(report, indent=2) + "\n")
             print(json.dumps(report))
     finally:
-        command("usermod", "--lock", ACTOR)
+        try:
+            gui_sessions.close()
+        finally:
+            command("usermod", "--lock", ACTOR)
 
 
 def main():
