@@ -2288,13 +2288,23 @@ print(json.dumps(dict(generation=state.generation,latched=state.latched)))
 
     restore_stop = start_restore_for_stop(rpc,human,identity,password,restore_context,broker_pid)
     terminal_report["source_restore_stop_witness"] = restore_stop
+    def process_state(pid):
+        return next(line.split()[1] for line in Path(f'/proc/{pid}/status').read_text().splitlines()
+                    if line.startswith('State:'))
+
+    authorities = (broker_pid, launcher_pid)
+    frozen_before_stop = (*stop_pty_pids, *authorities)
     subprocess.run(["kill", "-STOP", *(str(pid) for pid in core_pids)], check=True)
-    for pid in stop_pty_pids:
-        assert 'T' in next(line for line in Path(f'/proc/{pid}/status').read_text().splitlines()
-                           if line.startswith('State:'))
-    desktop_stop['all_gui_processes_frozen_before_stop'] = True
-    subprocess.run(["kill", "-STOP", str(broker_pid), str(launcher_pid)], check=True)
     try:
+        subprocess.run(["kill", "-STOP", *(str(pid) for pid in authorities)], check=True)
+        # The signal can be pending when kill returns. Observe the transition before native Stop.
+        deadline = time.monotonic() + 3
+        states = {pid: process_state(pid) for pid in frozen_before_stop}
+        while any(state != 'T' for state in states.values()) and time.monotonic() < deadline:
+            time.sleep(.05)
+            states = {pid: process_state(pid) for pid in frozen_before_stop}
+        assert all(state == 'T' for state in states.values()), states
+        desktop_stop['all_gui_processes_frozen_before_stop'] = True
         native_stopped = subprocess.run(["/usr/sbin/runuser", "-u", "mano-human", "--",
             str(STOP_CLIENT)], check=True, capture_output=True, text=True, timeout=5)
         assert "Emergency Stop acknowledged" in native_stopped.stdout
@@ -2321,9 +2331,7 @@ print(json.dumps(dict(generation=state.generation,latched=state.latched)))
         assert "populated 0" in (core_group / "cgroup.events").read_text()
         assert all(core_exited(pid) for pid in core_pids)
         assert (STOP_STATE / "state").read_text() == "v1:1:latched\n"
-        for frozen in (broker_pid, launcher_pid):
-            assert "T" in next(line for line in Path(f"/proc/{frozen}/status").read_text()
-                               .splitlines() if line.startswith("State:"))
+        assert all(process_state(pid) == 'T' for pid in authorities)
     finally:
         subprocess.run(["kill", "-CONT", str(broker_pid), str(launcher_pid)], check=False)
         subprocess.run(["systemctl", "stop", core_unit], check=False, capture_output=True,
