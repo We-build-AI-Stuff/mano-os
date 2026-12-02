@@ -1,6 +1,6 @@
 # Delivery ledger — mano-OS v2.1
 
-Updated 2026-12-01. This is the delivery status against the unchanged
+Updated 2026-12-02. This is the delivery status against the unchanged
 [original specification](spec-v2.1.md), not a new or reduced project scope.
 The specification is byte-identical to the supplied README; SHA-256:
 `6d320e79ad62a44afea04fcf305432ec56dcdc5061e6cfcef55d113b7101eace`.
@@ -16,8 +16,11 @@ The approved desktop now exports the saved Writer document to PDF through
 verified the PDF text against the saved ODT.
 [PR #168](https://github.com/We-build-AI-Stuff/mano-os/pull/168) added a bounded
 private accessibility tree. Debian CI observed the opened Writer document in
-that tree. Approved Chromium automation remains under review in
-[PR #165](https://github.com/We-build-AI-Stuff/mano-os/pull/165).
+that tree. [PR #165](https://github.com/We-build-AI-Stuff/mano-os/pull/165)
+merged approved Chromium automation. [PR #175](https://github.com/We-build-AI-Stuff/mano-os/pull/175)
+added a task-local API over an approved Unix socket. The verified [Debian run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/46816812173)
+observed `waiting`, one click and `42`, confirmed the actual browser cgroup
+limits, and recorded rejection of changed page and socket arguments.
 
 ## What is delivered today
 
@@ -34,17 +37,22 @@ None alone closes a phase or proves the requested version complete.
 | --- | --- | --- |
 | Audited runtime baseline | `7f255805d3b1d6c1f7b5485f1b2ea4e6db7a79f6`, including merged PR148 | Native result viewer and recorded-project download verified at their indexed revisions; full version incomplete |
 | Workspace evidence | [Published evidence index](phase-1-workspace-evidence.md), [run 41871350554](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/41871350554) | Downloaded source/log hashes and action/artifact bindings checked; scoped Phase 1 measurements are published and the integrated MVP remains open |
+| Installed Chromium and workspace API | Main merge `67b6b92793ea3aa961528379eb992f24c5e4f760`; [verified stock Debian run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/46816812173) | Separate build, unit-test, API and browser actions, observed page result, bounded kernel resources and browser cleanup |
+| Workflow progress in the prompt | [PR #174](https://github.com/We-build-AI-Stuff/mano-os/pull/174), [Debian run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/46813470169) | Recorded workflow shows the approval step, verified result and revocation after native Stop |
 | Package apply | [PR #134](https://github.com/We-build-AI-Stuff/mano-os/pull/134), 191 changed files and 28,977 additions at audit time | Unmerged; source/runtime and publication integrity still incomplete |
 | Latest package lab evidence | [Run 41794862656](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/41794862656), head `9d8c491` | All three CI jobs and 46 external staging checks passed; specific held-file evidence, not phase completion |
 | Unpushed package experiments | Kernel-event collector/parser drafts remain in the original local checkout | Not included in main or the accepted CI head |
 
 ## Next delivery milestone
 
-**Verify private Chromium automation through the installed runtime.** The website fixture builds and tests a page through approved broker
-actions, then verifies an interaction in private Chromium and records a
-summary. The Writer fixture edits, saves and exports a document, then checks the
-PDF text against the saved ODT. That export passed. The accessibility probe
-also observed the opened Writer document on the private session bus.
+**Show the verified website report in the installed prompt.** The existing
+website fixture builds and tests a page and API through approved broker actions,
+then verifies an interaction in private Chromium. The next evidence includes
+the report and source diff, the report's broker verification, and the human
+window's displayed result and preserved input. The separate Writer fixture
+edits, saves and exports a document, then checks the PDF text against the saved
+ODT. The accessibility probe observed the opened Writer document on the private
+session bus.
 
 The [Phase 1 measurements](phase-1-measurements.md) report a selected native
 workflow, a named access-denial cohort, and memory and OOM observations. The
@@ -129,7 +137,7 @@ Unsigned runtime package and isolated application fixtures; integrated MVP gate 
 | P3-1 | Headless session management and GUI-only sandbox policy. | An approved private headless desktop is installed by the runtime and verified across a stock Debian reboot. |
 | P3-2 | D-Bus/AT-SPI adapters, window geometry and screenshots. | Accessibility, geometry and screenshots have CI fixture evidence. |
 | P3-3 | Controlled keyboard/mouse input only to agent session; no human focus stealing. | Agent-only input and human-focus canary have CI fixture evidence; physical input remains open. |
-| P3-4 | Playwright launches system Chromium using local transport; distinct browser profiles. | The runtime ships the driver and browser dependency, and CI verified driver startup and the separate renderer sandbox fixture. Approved desktop launch is under review. |
+| P3-4 | Playwright launches system Chromium using local transport; distinct browser profiles. | Installed and approved private Chromium exercised the task-local API over the local pipe. The VM checked renderer filters, semantic control and cleanup. |
 | P3-5 | Browser compatibility tests for each pinned version, including security setting checks. | Pinned-browser fixture contracts exist; release compatibility acceptance remains open. |
 | P3-6 | LibreOffice tasks (open, edit, save, export) and screenshot/vision privacy controls. | The approved desktop saved an independently checked Writer edit. The PDF export passed native verification. Vision privacy acceptance remains open. |
 | P3-7 | Trusted approval surface, synthetic-input attack recheck, independent compositor-level/TTY stop path. | Native approvals and Stop have VM evidence; physical trigger acceptance remains open. |
