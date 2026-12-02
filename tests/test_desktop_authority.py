@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from mano_broker.limits import (
     BrowserDesktopLimits,
@@ -161,6 +161,50 @@ class DesktopAuthorityTests(unittest.TestCase):
         raw = protocol.request('a' * 32, 'type', dict(text='☃' * 680), width=1024, height=720)
         self.assertLessEqual(len(raw), 4000)
         self.assertEqual(protocol.decode(raw)['args']['text'], '☃' * 680)
+
+    def test_browser_witness_clicks_once_and_records_only_observed_text(self):
+        transport = Mock(action_id='a'*32)
+        config = json.loads(request().args_json) | dict(browser_path='site.html')
+        desktop = DesktopSession(transport, config)
+        screenshot = dict(path='site.png', sha256='b'*64)
+        with (patch.object(desktop, 'command', side_effect=[
+                    dict(result=dict(text='waiting')), dict(result=dict(submitted=True)),
+                    dict(result=dict(text='pending')), dict(result=dict(text='42')),
+                    dict(result=screenshot)]) as command, patch('mano_core.desktop.time.sleep')):
+            witness = desktop.verify_browser_change(button='Verify', test_id='result',
+                before='waiting', after='42', screenshot_path='site.png')
+        self.assertEqual(command.call_args_list, [call('browser_text', test_id='result'),
+            call('browser_click', name='Verify'), call('browser_text', test_id='result'),
+            call('browser_text', test_id='result'), call('screenshot', path='site.png')])
+        self.assertEqual(witness['browser_trace'], [dict(test_id='result', text='waiting'),
+            dict(click='Verify'), dict(test_id='result', text='42')])
+        self.assertEqual(witness['screenshot'], screenshot)
+        self.assertEqual(witness['action_id'], 'a'*32)
+        self.assertTrue(witness['untrusted'])
+        self.assertFalse(witness['effect_verified'])
+
+    def test_browser_witness_fails_before_click_or_leaves_uncertain_session(self):
+        desktop = DesktopSession(Mock(), json.loads(request().args_json) |
+                                 dict(browser_path='site.html'))
+        args = dict(button='Verify', test_id='result', before='waiting', after='42',
+                    screenshot_path='site.png')
+        with patch.object(desktop, 'command', return_value=dict(result=dict(text='wrong'))) as run:
+            with self.assertRaisesRegex(ValueError, 'no click'):
+                desktop.verify_browser_change(**args)
+            run.assert_called_once_with('browser_text', test_id='result')
+        with patch.object(desktop, 'command') as run:
+            with self.assertRaises(ValueError):
+                desktop.verify_browser_change(**(args | dict(screenshot_path='../outside.png')))
+            run.assert_not_called()
+        responses = [dict(result=dict(text='waiting')), dict(result=dict(submitted=True)),
+                     dict(result=dict(text='waiting'))]
+        with (patch.object(desktop, 'command', side_effect=responses) as run,
+              patch('mano_core.desktop.time.monotonic', side_effect=[0, 1, 6]),
+              patch('mano_core.desktop.time.sleep')):
+            with self.assertRaisesRegex(TimeoutError, 'one click'):
+                desktop.verify_browser_change(**args)
+            self.assertEqual(run.call_args_list.count(call('browser_click', name='Verify')), 1)
+        self.assertTrue(desktop.uncertain)
 
     def test_root_probe_refuses_mac_before_any_reads_or_processes(self):
         path = Path(__file__).resolve().parents[1] / 'scripts/probe_private_desktop.py'
