@@ -9,7 +9,7 @@ from .state import Denied
 ACTION_LIMIT = 16
 
 
-def snapshot(state, *, human_uid, prompt_id, boot_id, now):
+def snapshot(state, *, human_uid, prompt_id, boot_id, now, runtime=None):
     clock(now)
     if type(human_uid) is not int or human_uid < 1000:
         raise Denied('Expected native human identity')
@@ -42,4 +42,14 @@ def snapshot(state, *, human_uid, prompt_id, boot_id, now):
         result['approvals'] = [dict(approval_id=row['id'],
             capability=json.loads(row['view_json'])['capability'],
             state=effective_state(state, row, now)) for row in rows]
+        if runtime is not None:
+            row = state.db.execute(
+                'SELECT id FROM developer_workflows WHERE task_id=? AND boot_id=? '
+                'ORDER BY rowid DESC LIMIT 1', (task_id, boot_id)).fetchone()
+            if row is not None:
+                from .developer_workflows import status
+
+                progress = status(runtime, row['id'], boot_id=boot_id, now=now)
+                result['workflow'] = dict(state=progress['status'], step=progress['index'] + 1,
+                    total_steps=len(progress['config']['workflow']['steps']))
         return result

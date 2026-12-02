@@ -7,6 +7,18 @@ from .intake import parse
 
 ACTION_STATES = {'intent', 'executing', 'done', 'failed', 'unknown'}
 APPROVAL_STATES = {'pending', 'approved', 'expired', 'revoked'}
+WORKFLOW_STATES = {
+    'ready': 'ready',
+    'awaiting_grant': 'waiting for approval',
+    'queued': 'queued',
+    'running': 'running',
+    'needs_verification': 'waiting for independent verification',
+    'verified': 'verified',
+    'failed': 'failed',
+    'unexpected_outcome': 'stopped after an unexpected result',
+    'unknown_effect': 'paused because the effect is uncertain',
+    'revoked': 'stopped because authorization was revoked',
+}
 
 
 def packet(prompt_id):
@@ -14,8 +26,8 @@ def packet(prompt_id):
 
 
 def parse_snapshot(value, expected):
-    if not isinstance(value, dict) or set(value) != {
-            'prompt', 'action_count', 'actions', 'approvals'}:
+    fields = {'prompt', 'action_count', 'actions', 'approvals'}
+    if not isinstance(value, dict) or set(value) not in (fields, fields | {'workflow'}):
         raise ValueError('Invalid human task snapshot')
     prompt = parse(value['prompt'], expected)
     count, actions, approvals = value['action_count'], value['actions'], value['approvals']
@@ -45,8 +57,22 @@ def parse_snapshot(value, expected):
                 or item['approval_id'] in seen):
             raise ValueError('Invalid approval state')
         seen.add(item['approval_id'])
-    return dict(prompt=prompt, action_count=count, actions=[dict(a) for a in actions],
-                approvals=[dict(a) for a in approvals])
+    result = dict(prompt=prompt, action_count=count, actions=[dict(a) for a in actions],
+                  approvals=[dict(a) for a in approvals])
+    if 'workflow' in value:
+        workflow = value['workflow']
+        if (prompt['task_id'] is None or not isinstance(workflow, dict)
+                or set(workflow) != {'state', 'step', 'total_steps'}
+                or not isinstance(workflow['state'], str)
+                or workflow['state'] not in WORKFLOW_STATES
+                or type(workflow['step']) is not int or type(workflow['total_steps']) is not int
+                or not 2 <= workflow['total_steps'] <= 8
+                or not 1 <= workflow['step'] <= workflow['total_steps']
+                or (workflow['state'] in {'needs_verification', 'verified'}
+                    and workflow['step'] != workflow['total_steps'])):
+            raise ValueError('Invalid recorded workflow progress')
+        result['workflow'] = dict(workflow)
+    return result
 
 
 def read_task_status(prompt_id):

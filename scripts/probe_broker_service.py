@@ -1599,6 +1599,9 @@ finally:client.close()
             if workflow_state["status"] == "awaiting_grant":
                 approval_id = workflow_state["approval_id"]
                 assert approval_id not in seen_approvals
+                if not seen_approvals:
+                    pending_status = human(task_snapshot_query)["snapshot"]["workflow"]
+                    assert pending_status == dict(state="awaiting_grant", step=1, total_steps=4)
                 seen_approvals.add(approval_id)
                 workflow_view = human(dict(mode="view", id=approval_id))["view"]
                 assert workflow_view["task_id"] == terminal_task["task_id"]
@@ -1610,6 +1613,10 @@ finally:client.close()
         assert workflow_state["observations"][3]["output"]["return_code"] == 0
         assert workflow_state["provider_disclosure"] is False
         assert (terminal_workspace / "workflow_answer.py").read_text() == fixed_source
+        verified_status = human(task_snapshot_query)["snapshot"]["workflow"]
+        assert verified_status == dict(state="verified", step=4, total_steps=4)
+        terminal_report["human_recorded_workflow_status"] = dict(
+            first_approval=pending_status, independently_verified=verified_status)
         witness = {key: workflow_state[key] for key in (
             "id", "status", "observations", "artifact_id", "verification_scope",
             "provider_disclosure")}
@@ -2378,6 +2385,8 @@ print(json.dumps(dict(generation=state.generation,latched=state.latched)))
                for item in stopped_snapshot["actions"])
     assert any(item["approval_id"] == pending_revoke["approval_id"]
                and item["state"] == "revoked" for item in stopped_snapshot["approvals"])
+    assert stopped_snapshot["workflow"]["state"] == "revoked"
+    terminal_report["human_recorded_workflow_status"]["native_stop"] = stopped_snapshot["workflow"]
     terminal_report["human_task_snapshot_stop_unknown_and_revoked"] = True
     private_denial = """import array,json,os,sys
 from mano_broker.launch_client import Client
