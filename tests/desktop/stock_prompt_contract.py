@@ -76,7 +76,7 @@ def main():
         match = re.search(r"^" + label + r": ([0-9a-f]{32})$", text(), re.MULTILINE)
         return match.group(1) if match else None
 
-    def capture(name, title="Task permissions"):
+    def focused_window(title):
         compositor = json.loads(
             subprocess.check_output(["swaymsg", "-r", "-t", "get_tree"], text=True, timeout=5)
         )
@@ -86,8 +86,12 @@ def main():
             for child in node.get("nodes", []) + node.get("floating_nodes", []):
                 yield from walk(child)
 
-        dialogs = [node for node in walk(compositor) if node.get("name") == title]
-        assert len(dialogs) == 1 and dialogs[0]["visible"] and dialogs[0]["focused"]
+        windows = [node for node in walk(compositor)
+                   if node.get('name') == title and node.get('visible') and node.get('focused')]
+        return windows[0]['id'] if len(windows) == 1 else None
+
+    def capture(name, title="Task permissions"):
+        wait(lambda: focused_window(title))
         # Accessibility text can precede the compositor's final paint. Require settled
         # pixels, rather than accepting one transitional damage/animation frame.
         time.sleep(1)
@@ -156,13 +160,12 @@ def main():
         entry, editor = wait(editable)
         canary = 'Human draft held while the private browser runs'
         assert editor.setTextContents(canary)
-        assert entry.queryComponent().grabFocus()
-        wait(lambda: entry.getState().contains(pyatspi.STATE_FOCUSED))
+        human_window = wait(lambda: focused_window('mano'))
         (ROOT / 'workspace-report-canary-ready').touch()
         ready = ROOT / 'workspace-report-ready.json'
         wait(ready.is_file, timeout=240)
         expected = json.loads(ready.read_text())
-        assert entry.getState().contains(pyatspi.STATE_FOCUSED)
+        assert focused_window('mano') == human_window
         draft = entry.queryText()
         assert draft.getText(0, draft.characterCount) == canary
         click('View verified result')
@@ -186,6 +189,7 @@ def main():
         staging.write_text(json.dumps(dict(prompt_id=prompt_id, task_id=task_id,
             artifact_id=expected['artifact_id'], preview_sha256=observed,
             human_entry_preserved=True, human_focus_preserved=True,
+            focused_prompt_window_id=human_window, focus_scope='human Sway window',
             human_driver='isolated native GTK accessibility test', physical_input_provenance=None))
             + '\n')
         staging.replace(result_path)

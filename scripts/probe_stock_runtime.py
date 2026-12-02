@@ -756,6 +756,9 @@ def verify_browser_result_window(managed, browser):
     assert result['preview_sha256'] == expected['sha256']
     assert result['artifact_id'] == expected['artifact_id']
     assert result['human_entry_preserved'] is True and result['human_focus_preserved'] is True
+    assert result['focus_scope'] == 'human Sway window'
+    focused = result['focused_prompt_window_id']
+    assert type(focused) is int and focused > 0
     screenshot = (RUNTIME / 'workspace-report-window.png').read_bytes()
     assert screenshot.startswith(b'\x89PNG\r\n\x1a\n') and len(screenshot) <= 4 * 1024**2
     result['screenshot_sha256'] = hashlib.sha256(screenshot).hexdigest()

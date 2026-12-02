@@ -146,6 +146,9 @@ def workspace_result_reported(directory, publication, window):
             and publication.get('path') == 'workspace-app-report.txt'
             and window.get('artifact_id') == publication['artifact_id']
             and window.get('preview_sha256') == report_digest
+            and window.get('focus_scope') == 'human Sway window'
+            and type(window.get('focused_prompt_window_id')) is int
+            and window['focused_prompt_window_id'] > 0
             and matches_file(directory, 'workspace-app-report.txt', report_digest, limit=4096)
             and matches_file(directory, 'stock-workspace-app.diff',
                              publication.get('workspace_diff_sha256'), limit=256 * 1024)

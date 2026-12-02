@@ -136,7 +136,8 @@ class DeliverySummaryTests(unittest.TestCase):
                 journal=dict(id='1'*32, task_id='3'*32, state='done', exit_code=0, verified=1))
             window = dict(artifact_id='2'*32, task_id='3'*32, prompt_id='4'*32,
                 preview_sha256=preview, screenshot_sha256=hashlib.sha256(png).hexdigest(),
-                human_entry_preserved=True, human_focus_preserved=True)
+                human_entry_preserved=True, human_focus_preserved=True,
+                focused_prompt_window_id=1, focus_scope='human Sway window')
             (root/'workspace-app-report.txt').write_bytes(report)
             (root/'stock-workspace-app.diff').write_bytes(patch)
             (root/'stock-workspace-report-window.png').write_bytes(png)
