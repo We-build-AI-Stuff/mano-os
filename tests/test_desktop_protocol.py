@@ -1,4 +1,7 @@
+import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -109,6 +112,89 @@ class DesktopProtocolTests(unittest.TestCase):
                 kill.assert_called_once_with(1234, session.signal.SIGKILL)
                 self.assertEqual(converter.wait.call_count, 2)
                 save.assert_not_called()
+
+    def test_startup_deadline_preserves_phase_in_long_unicode_log(self):
+        output = io.BytesIO()
+        desktop = SimpleNamespace(startup_step='Chromium page creation',
+                                  startup_log=lambda: '😀' * 4096 + 'last line')
+        with (patch.object(session.sys, 'stdout', SimpleNamespace(buffer=output)),
+              patch.object(session.os, '_exit') as exit_worker):
+            session.Desktop.startup_expired(desktop)
+        exit_worker.assert_called_once_with(1)
+        response = protocol.decode(output.getvalue())
+        self.assertEqual(response['error'], 'startup-failed')
+        diagnostic = response['result']['diagnostic']
+        self.assertTrue(diagnostic.startswith('Startup timed out at Chromium page creation'))
+        self.assertTrue(diagnostic.endswith('last line'))
+
+    def test_startup_failure_is_reported_before_browser_cleanup(self):
+        output = io.BytesIO()
+        worker = Mock()
+        worker.start_session.side_effect = RuntimeError('😀' * 4096 + 'renderer failed')
+
+        def verify_report_during_cleanup():
+            response = protocol.decode(output.getvalue())
+            self.assertEqual(response['id'], '0' * 32)
+            self.assertEqual(response['command'], 'ready')
+            self.assertEqual(response['error'], 'startup-failed')
+            self.assertTrue(response['untrusted'])
+            self.assertFalse(response['effect_verified'])
+            self.assertTrue(response['result']['diagnostic'].endswith('renderer failed'))
+
+        worker.close.side_effect = verify_report_during_cleanup
+        with (patch.object(session, 'require_task_context'),
+              patch.object(session, 'wire', return_value=protocol),
+              patch.object(session, 'Desktop', return_value=worker),
+              patch.object(session.sys, 'argv', ['session.py', json.dumps(configuration())]),
+              patch.object(session.sys, 'stdout', SimpleNamespace(buffer=output))):
+            self.assertEqual(session.main(), 1)
+        worker.close.assert_called_once_with()
+
+    def test_startup_error_keeps_phase_and_cause_with_long_chromium_log(self):
+        desktop = SimpleNamespace(start=lambda: None, config={'browser_path': 'index.html'},
+                                  startup_step='Chromium page creation',
+                                  startup_log=lambda: '😀' * 4096 + 'zygote diagnostic')
+        desktop.start_browser = Mock(side_effect=RuntimeError('Target crashed'))
+        with self.assertRaises(RuntimeError) as failure:
+            session.Desktop.start_session(desktop)
+        output = io.BytesIO()
+        with patch.object(session.sys, 'stdout', SimpleNamespace(buffer=output)):
+            session.report_startup_failure(str(failure.exception))
+        diagnostic = protocol.decode(output.getvalue())['result']['diagnostic']
+        self.assertTrue(diagnostic.startswith('Chromium page creation: Target crashed'))
+        self.assertTrue(diagnostic.endswith('zygote diagnostic'))
+
+    def test_browser_diagnostics_do_not_contaminate_worker_frames(self):
+        child = """
+import os
+import sys
+from pathlib import Path
+from unittest.mock import Mock, patch
+from mano_desktop import protocol, session
+
+worker = Mock(runtime=Path(sys.argv.pop(1)))
+
+def fail_startup():
+    os.write(2, b'Chromium stderr diagnostic\\n')
+    raise RuntimeError('renderer failed')
+
+worker.start_session.side_effect = fail_startup
+with (patch.object(session, 'require_task_context'),
+      patch.object(session, 'wire', return_value=protocol),
+      patch.object(session, 'Desktop', return_value=worker)):
+    raise SystemExit(session.main())
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            config = configuration() | {'browser_path': 'index.html'}
+            output = subprocess.run([sys.executable, '-c', child, directory, json.dumps(config)],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=5)
+            self.assertEqual(output.returncode, 1, output.stdout)
+            self.assertEqual((Path(directory) / 'browser-stderr.log').read_bytes(),
+                             b'Chromium stderr diagnostic\n')
+        response = protocol.decode(output.stdout)
+        self.assertEqual(response['command'], 'ready')
+        self.assertEqual(response['error'], 'startup-failed')
+        self.assertEqual(response['result']['diagnostic'], 'renderer failed')
 
     def test_worker_requires_bubblewrap_private_devpts_mapping(self):
         status = 'NoNewPrivs: 1\nSeccomp: 2\nCapEff: 0\nCapBnd: 0\nCapAmb: 0\n'

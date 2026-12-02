@@ -8,6 +8,7 @@ WORKER = '/usr/lib/mano-desktop/session.py'
 MAX_FRAME = 8192
 MEMORY_MAX = 512 * 1024**2
 PIDS_MAX = 96
+BROWSER_PIDS_MAX = 144
 CPU_MAX = 50
 KEYS = {'Return', 'Escape', 'Tab', 'BackSpace', 'Delete', 'Left', 'Right', 'Up', 'Down',
         'Home', 'End', 'PageUp', 'PageDown', 's'}
@@ -32,20 +33,33 @@ def text(value, maximum, *, empty=False):
 
 def opening(value):
     """Validate the exact native approval shape, with no executable or display selector."""
-    if not isinstance(value, dict) or set(value) != {
+    fields = {
             'width', 'height', 'cwd', 'timeout_seconds', 'input_limit_bytes',
-            'memory_bytes', 'pids', 'cpu_percent'}:
+            'memory_bytes', 'pids', 'cpu_percent'}
+    if not isinstance(value, dict) or set(value) not in (fields, fields | {'browser_path'}):
         raise ValueError('Unexpected desktop opening fields')
     integer(value['width'], 320, 1280)
     integer(value['height'], 240, 720)
     integer(value['timeout_seconds'], 1, 120)
     integer(value['input_limit_bytes'], 1, 65536)
     integer(value['memory_bytes'], 64 * 1024**2, MEMORY_MAX)
-    integer(value['pids'], 16, PIDS_MAX)
+    integer(value['pids'], 16, BROWSER_PIDS_MAX if 'browser_path' in value else PIDS_MAX)
     integer(value['cpu_percent'], 1, CPU_MAX)
     if value['cwd'] != '.':
         raise ValueError('Desktop starts only in the allocated workspace')
+    if 'browser_path' in value:
+        workspace_path(value['browser_path'], '.html')
     return dict(value)
+
+
+def workspace_path(value, suffix):
+    """Validate a workspace-relative path without traversal or hidden components."""
+    path = text(value, 256)
+    parsed = PurePosixPath(path)
+    if (parsed.is_absolute() or '..' in parsed.parts or str(parsed) != path
+            or parsed.suffix != suffix or any(part.startswith('.') for part in parsed.parts)):
+        raise ValueError('Expected a workspace-relative ' + suffix + ' path')
+    return path
 
 
 def launch_arguments(value):
@@ -56,7 +70,7 @@ def launch_arguments(value):
         input_limit_bytes=value['input_limit_bytes'])
 
 
-def control(command, args, *, width, height):
+def control(command, args, *, width, height, browser=False):
     """Validate one operation against the private canvas and closed argument sets."""
     if not isinstance(args, dict):
         raise ValueError('Expected desktop control object')
@@ -65,10 +79,18 @@ def control(command, args, *, width, height):
         'writer': {'path'}, 'key': {'key', 'modifiers'}, 'pointer': {'x', 'y', 'button'},
         'writer_export_pdf': {'path'}, 'accessibility_tree': set(),
         'focus': {'window_id'}, 'screenshot': {'path'},
+        'browser_click': {'name'}, 'browser_text': {'test_id'},
     }
     if not isinstance(command, str) or command not in fields or set(args) != fields[command]:
         raise ValueError('Unexpected desktop control fields')
-    if command == 'terminal':
+    browser_commands = {'browser_click', 'browser_text'}
+    if browser and command not in browser_commands | {'status', 'screenshot', 'close'}:
+        raise ValueError('Browser mode only allows semantic input and observation')
+    if not browser and command in browser_commands:
+        raise ValueError('Browser controls require an approved browser document')
+    if command in browser_commands:
+        text(next(iter(args.values())), 128)
+    elif command == 'terminal':
         text(args['title'], 80)
     elif command == 'type':
         text(args['text'], 2048)
@@ -89,11 +111,7 @@ def control(command, args, *, width, height):
         integer(args['window_id'], 1, (1 << 63) - 1)
     elif command in {'writer', 'writer_export_pdf', 'screenshot'}:
         suffix = {'writer': '.odt', 'writer_export_pdf': '.pdf', 'screenshot': '.png'}[command]
-        path = text(args['path'], 256)
-        parsed = PurePosixPath(path)
-        if (parsed.is_absolute() or '..' in parsed.parts or str(parsed) != path
-                or parsed.suffix != suffix or any(part.startswith('.') for part in parsed.parts)):
-            raise ValueError('Expected a workspace-relative ' + suffix + ' path')
+        workspace_path(args['path'], suffix)
     return dict(args)
 
 
@@ -119,11 +137,11 @@ def decode(raw):
     return value
 
 
-def request(identifier, command, args, *, width, height):
+def request(identifier, command, args, *, width, height, browser=False):
     """Create one UTF-8 control line that fits the canonical PTY input limit."""
     if not isinstance(identifier, str) or not re.fullmatch('[0-9a-f]{32}', identifier):
         raise ValueError('Expected desktop request identity')
-    args = control(command, args, width=width, height=height)
+    args = control(command, args, width=width, height=height, browser=browser)
     raw = (json.dumps(dict(schema_version='1.0', id=identifier, command=command, args=args),
                       sort_keys=True, separators=(',', ':'), allow_nan=False,
                       ensure_ascii=False) + '\n').encode()

@@ -108,6 +108,7 @@ def run(*, rpc, human, password, identity, task, workspace):
         'PYTHONPATH=/usr/lib/mano-os', 'PYTHONDONTWRITEBYTECODE=1', '/usr/bin/python3',
         '/opt/mano-lab/scripts/probe_private_desktop_client.py'],
         input=json.dumps(dict(proposal=value, grant_id=grant['grant_id'],
+                              workspace=str(workspace),
                               writer_fixture_path=str(writer_path))),
         capture_output=True, text=True, timeout=80)
     assert result.returncode == 0, (result.stdout[-8192:], result.stderr[-8192:])

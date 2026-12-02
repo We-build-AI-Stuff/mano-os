@@ -102,10 +102,24 @@ def main():
                                   held_for_native_stop=True, effect_verified=False)))
             return  # Keep the approved GUI action live; closing this client is not Stop.
         # Real virtual keyboard delivery to the mapped shell, not a direct exec witness.
-        desktop.command('type', text="printf 'private-wayland-input\\n' > desktop-input.txt")
+        input_marker = Path(body['workspace']) / 'desktop-input.txt'
+        assert not input_marker.exists(), 'Desktop keyboard marker must start absent'
+        desktop.command('type', text='echo private-wayland-input > desktop-input.txt')
         desktop.command('key', key='Return', modifiers=[])
+        deadline = time.monotonic() + 5
+        observed = None
+        while time.monotonic() < deadline:
+            try:
+                with input_marker.open('rb') as source:
+                    observed = source.read(64)
+            except FileNotFoundError:
+                pass
+            if observed == b'private-wayland-input\n':
+                break
+            time.sleep(.1)
+        else:
+            raise AssertionError(f'Desktop keyboard marker did not match: {observed!r}')
         desktop.command('pointer', x=100, y=100, button=None)
-        time.sleep(.5)
         image = desktop.command('screenshot', path='private-desktop.png')['result']
         writer_result = {}
         if 'writer_fixture_path' in body:

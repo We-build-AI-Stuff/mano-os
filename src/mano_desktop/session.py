@@ -11,8 +11,9 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from pathlib import Path
+from threading import Timer
 
 
 def require_task_context():
@@ -75,6 +76,13 @@ def save_artifact(path, data):
         os.close(directory)
 
 
+def process_security(pid):
+    """Read the kernel security status of a process in the private PID namespace."""
+    lines = Path(f'/proc/{pid}/status').read_text().splitlines()
+    status = dict(line.split(':', 1) for line in lines if ':' in line)
+    return tuple(int(status[key]) for key in ('Seccomp', 'NoNewPrivs', 'Seccomp_filters'))
+
+
 class Desktop:
     def __init__(self, config):
         require_task_context()
@@ -89,17 +97,40 @@ class Desktop:
         self.images = 0
         self.writer = None
         self.writer_document = None
+        self.browser = ExitStack()
+        self.startup_step = 'compositor startup'
+
+    def start_session(self):
+        """Start the approved desktop and preserve diagnostics before cleanup."""
         try:
             self.start()
+            if 'browser_path' in self.config:
+                self.start_browser()
         except BaseException as error:
-            diagnostic = ''
-            log = self.runtime / 'compositor.log'
-            if log.exists():
-                with log.open('rb') as source:
-                    source.seek(max(0, log.stat().st_size - 2048))
-                    diagnostic = source.read(2048).decode('utf8', 'replace')
-            self.close()
-            raise RuntimeError(f'Private desktop startup failed ({error}): {diagnostic}') from error
+            detail = str(error).encode('utf-8', 'replace')[:256].decode('utf-8', 'ignore')
+            tail = self.startup_log().encode('utf-8')[-640:].decode('utf-8', 'ignore')
+            raise RuntimeError(f'{self.startup_step}: {detail}\n{tail}') from error
+
+    def startup_log(self):
+        """Read the tail of the private startup log."""
+        for name in ('chromium.log', 'browser-stderr.log', 'compositor.log'):
+            try:
+                with (self.runtime / name).open('rb') as source:
+                    source.seek(max(0, os.fstat(source.fileno()).st_size - 1024))
+                    tail = source.read(1024)
+                    if tail:
+                        return tail.decode('utf8', 'replace')
+            except FileNotFoundError:
+                continue
+        return ''
+
+    def startup_expired(self):
+        """Report a hung startup and let the supervisor drain the task cgroup."""
+        try:
+            tail = self.startup_log().encode('utf-8')[-768:].decode('utf-8', 'ignore')
+            report_startup_failure(f'Startup timed out at {self.startup_step}\n{tail}')
+        finally:
+            os._exit(1)
 
     def start(self):
         """Start Sway with only private sockets, configuration and a fixed headless output."""
@@ -137,6 +168,81 @@ class Desktop:
                 return
             time.sleep(.05)
         raise TimeoutError('Private compositor did not become ready')
+
+    def start_browser(self):
+        """Launch the package-owned driver on the private Wayland socket."""
+        self.startup_step = 'Playwright setup'
+        document = Path('/workspace') / self.config['browser_path']
+        if document.resolve(strict=True) != document or not document.is_file():
+            raise ValueError('Browser requires a regular workspace HTML document')
+        sys.path.append('/usr/lib/mano-runtime/vendor')
+        from playwright.sync_api import Error, sync_playwright
+
+        try:
+            driver = self.browser.enter_context(sync_playwright())
+            self.startup_step = 'Chromium launch'
+            browser = driver.chromium.launch(
+                executable_path='/usr/lib/chromium/chromium', headless=False,
+                chromium_sandbox=True,
+                args=['--ozone-platform=wayland', '--enable-logging',
+                      '--log-file=' + str(self.runtime / 'chromium.log')],
+                env={key: value for key, value in self.environment.items() if key != 'SWAYSOCK'},
+                timeout=20000,
+            )
+            self.browser.callback(browser.close)
+            self.startup_step = 'Chromium page creation'
+            self.page = browser.new_page(no_viewport=True)
+            self.page.set_default_timeout(2500)
+            self.browser_url = document.as_uri()
+            self.startup_step = 'approved page load'
+            self.page.goto(self.browser_url, wait_until='domcontentloaded', timeout=8000)
+            if self.page.url != self.browser_url:
+                raise PermissionError('Browser left the approved workspace page')
+            self.startup_step = 'renderer sandbox verification'
+            process_info = browser.new_browser_cdp_session().send(
+                'SystemInfo.getProcessInfo')['processInfo']
+        except Error as error:
+            # Preserve the process diagnostics without the lengthy launch command.
+            details = str(error).splitlines()
+            if details:
+                raise RuntimeError(details[0]) from error
+            raise RuntimeError('Playwright supplied no error detail') from error
+        browser_pids = [p['id'] for p in process_info if p['type'] == 'browser']
+        if len(browser_pids) != 1:
+            raise PermissionError('Chromium browser process could not be identified')
+        browser_pid = browser_pids[0]
+        browser_status = process_security(browser_pid)
+        flags = Path(f'/proc/{browser_pid}/cmdline').read_bytes().split(b'\0')
+        if (b'--remote-debugging-pipe' not in flags or b'--no-sandbox' in flags
+                or any(flag.startswith(b'--remote-debugging-port') for flag in flags)):
+            raise PermissionError('Chromium local sandboxed pipe could not be verified')
+        for table in ('tcp', 'tcp6'):
+            if any(line.split()[3] == '0A' for line in
+                   Path('/proc/net', table).read_text().splitlines()[1:]):
+                raise PermissionError('Unexpected TCP listener in the private browser')
+        renderers = [process_security(p['id']) for p in process_info if p['type'] == 'renderer']
+        if (not renderers
+                or any(mode != 2 or nnp != 1 or count <= browser_status[2]
+                       for mode, nnp, count in renderers)):
+            raise PermissionError('Chromium renderer sandbox filters could not be verified')
+        self.browser_report = dict(version=browser.version,
+                                   browser_filter_count=browser_status[2],
+                                   renderer_filter_counts=[count for _, _, count in renderers],
+                                   renderer_filters_verified=True, local_pipe=True)
+
+    def browser_control(self, command, args):
+        """Use only bounded semantic operations in the approved private browser."""
+        from playwright.sync_api import Error
+
+        if self.page.url != self.browser_url:
+            raise PermissionError('Browser left the approved workspace page')
+        try:
+            if command == 'browser_click':
+                self.page.get_by_role('button', name=args['name'], exact=True).click()
+                return dict(submitted=True)
+            return dict(text=self.page.get_by_test_id(args['test_id']).inner_text()[:512])
+        except Error as error:
+            raise RuntimeError('Private browser operation failed') from error
 
     def ipc(self, kind, command=None):
         """Send a bounded internal request to the compositor belonging to this desktop."""
@@ -269,10 +375,15 @@ class Desktop:
     def dispatch(self, command, args):
         """Perform one validated control using only the owned desktop environment."""
         args = self.protocol.control(command, args, width=self.config['width'],
-                                     height=self.config['height'])
+                                     height=self.config['height'],
+                                     browser='browser_path' in self.config)
         self.canvas()
+        if command in {'browser_click', 'browser_text'}:
+            return self.browser_control(command, args)
         if command == 'status':
             result = dict(canvas=self.canvas(), **self.windows())
+            if 'browser_path' in self.config:
+                result['browser'] = self.browser_report
             if self.writer is not None:
                 with (self.runtime / 'writer.log').open('rb') as log:
                     log.seek(max(0, os.fstat(log.fileno()).st_size - 512))
@@ -373,6 +484,13 @@ class Desktop:
 
     def close(self):
         """Terminate the session-owned processes and remove its private runtime directory."""
+        try:
+            self.browser.close()
+        finally:
+            self.close_desktop()
+
+    def close_desktop(self):
+        """Drain the compositor and its other children even if browser cleanup fails."""
         for child in [*reversed(self.applications), self.session_bus, self.compositor]:
             if child is None or child.poll() is not None:
                 continue
@@ -400,8 +518,15 @@ def emit(identifier, command, *, result=None, error=None):
     return raw
 
 
+def report_startup_failure(message):
+    """Send a bounded startup error using the desktop ready frame."""
+    diagnostic = message[-2048:].encode('utf-8')[-1024:].decode('utf-8', 'ignore')
+    emit('0' * 32, 'ready', error='startup-failed', result=dict(diagnostic=diagnostic))
+
+
 def main():
     """Run the framed worker loop with bounded operation history and no effect replay."""
+    desktop = None
     try:
         require_task_context()
         if len(sys.argv) != 2:
@@ -409,9 +534,26 @@ def main():
         protocol = wire()
         config = protocol.opening(json.loads(sys.argv[1]))
         desktop = Desktop(config)
+        if 'browser_path' in config:
+            # The launcher gives stdout and stderr the same PTY. Only emit writes to stdout.
+            with (desktop.runtime / 'browser-stderr.log').open('xb') as stderr:
+                os.dup2(stderr.fileno(), 2)
+            watchdog = Timer(34, desktop.startup_expired)
+            watchdog.start()
+            try:
+                desktop.start_session()
+            finally:
+                watchdog.cancel()
+                watchdog.join()
+        else:
+            desktop.start_session()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        emit('0' * 32, 'ready', error='startup-failed',
-             result=dict(diagnostic=str(error)[-2048:]))
+        try:
+            # Browser shutdown may wait on the failed renderer. Report the error first.
+            report_startup_failure(str(error))
+        finally:
+            if desktop is not None:
+                desktop.close()
         return 1
     seen = {}
     try:
@@ -426,7 +568,8 @@ def main():
             if value['schema_version'] != '1.0':
                 raise ValueError('Unsupported desktop protocol')
             canonical = protocol.request(value['id'], value['command'], value['args'],
-                                         width=config['width'], height=config['height'])
+                                         width=config['width'], height=config['height'],
+                                         browser='browser_path' in config)
             old = seen.get(value['id'])
             if old is not None:
                 if old[0] != canonical:
