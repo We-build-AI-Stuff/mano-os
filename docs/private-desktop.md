@@ -113,3 +113,12 @@ returns a single newline-terminated JSON object of at most 8192 bytes.
 The worker checks both the socket owner and the connected peer UID. It
 forwards neither browser headers nor request bodies. Other origins and
 HTTP methods are blocked, and the browser sandbox still denies TCP sockets.
+
+On an already approved `DesktopSession`, `verify_browser_change` takes the
+button's accessible name, a result test ID, the expected before and after
+text, and a workspace-relative PNG path. It checks the initial text before
+clicking, sends one click, and captures the screenshot after observing the
+expected result. Its trace and screenshot metadata are observations. A
+separate broker check establishes any durable result verification. After an
+uncertain click or missing outcome, stop the session and reconcile the action
+before trying again.
