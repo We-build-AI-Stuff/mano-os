@@ -1137,19 +1137,31 @@ print(json.dumps(dict(default_handler_native_ack=True,task_id=None)))
     artifact_query = dict(schema_version="1.0", operation="artifact_read", body=dict(
         task_id=terminal_task["task_id"], artifact_id=captured["artifact"]["artifact_id"],
         offset=0, length=4096))
-    artifact_read = rpc("request", artifact_query, actor=identity.name)
-    assert artifact_read["ok"] and artifact_read["eof"]
-    assert base64.b64decode(artifact_read["data"]) == b"pam-terminal-ok"
-    assert artifact_read["artifact"]["effect_verified"] is False
     artifact_search = dict(schema_version="1.0", operation="artifact_search", body=dict(
         task_id=terminal_task["task_id"], query="live-result", after=None))
-    search_reply = rpc("request", artifact_search, actor=identity.name)
-    assert search_reply == dict(schema_version="1.0", ok=True, search=dict(
-        task_id=terminal_task["task_id"], next_after=None, matches=[
-            dict(artifact_id=captured["artifact"]["artifact_id"],
-                 action_id=terminal_action["action"]["id"], relative_path="live-result")
-        ])), search_reply
     assert rpc("request", artifact_search, actor="mano-worker") == denied
+    artifact_sdk_program = """import hashlib,sys
+from mano_core.broker import BrokerClient,read_artifact,search_artifacts
+task_id,expected_artifact,expected_action,expected_digest=sys.argv[1:]
+client=BrokerClient()
+try:
+    result=search_artifacts(client,task_id=task_id,query='live-result')
+    assert result['next_after'] is None
+    [match]=result['matches']
+    assert (match['artifact_id'],match['action_id']) == (expected_artifact,expected_action)
+    assert match['relative_path'] == 'live-result'
+    saved=read_artifact(client,task_id=task_id,artifact_id=match['artifact_id'],
+        action_id=match['action_id'],path=match['relative_path'],max_bytes=128)
+    assert saved['data'] == b'pam-terminal-ok'
+    assert hashlib.sha256(saved['data']).hexdigest() == expected_digest
+finally:
+    client.close()
+"""
+    subprocess.run(["/usr/sbin/runuser", "-u", identity.name, "--", "env",
+        "PYTHONPATH=/usr/lib/mano-os", "PYTHONDONTWRITEBYTECODE=1",
+        "/usr/bin/python3", "-c", artifact_sdk_program, terminal_task["task_id"],
+        captured["artifact"]["artifact_id"], terminal_action["action"]["id"],
+        captured["artifact"]["sha256"]], check=True, timeout=10)
     agent_program = (
         "from pathlib import Path;import subprocess,sys;"
         "Path('/workspace/calc.py').write_text('def add(a,b): return a+b\\n');"
@@ -1310,6 +1322,7 @@ finally:client.close()
         wrong_caller_status_denied=True, physical_input_provenance=None,
         production_broker_sealed_capture=True, actual_task_artifact_read=True,
         actual_task_artifact_search=True, other_task_artifact_search_denied=True,
+        actual_task_artifact_sdk_read=True,
         langgraph_actual_task_peer=True, mock_agent_golden_project_tests=True,
         mock_agent_pam_grant=True, mock_agent_replay_same_action=True,
         mock_agent_replay_no_effect=True,

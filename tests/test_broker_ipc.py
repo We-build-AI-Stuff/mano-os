@@ -137,6 +137,40 @@ class BrokerIPCTests(unittest.TestCase):
         with self.assertRaises(Denied):
             self.call("artifact_search", query | dict(query=""))
 
+    def test_sdk_reads_searched_snapshot_with_budget_and_integrity(self):
+        from mano_core.broker import read_artifact, search_artifacts
+
+        action = self.call()["action"]["id"]
+        artifact = "c" * 32
+        data = b"stored snapshot" * 300
+        metadata = dict(task_id=self.task, artifact_id=artifact, action_id=action,
+                        relative_path="out/snapshot.txt", size=len(data), effect_verified=False,
+                        sha256=hashlib.sha256(data).hexdigest())
+        self.state.db.execute("INSERT INTO artifacts VALUES(?,?,?,?)",
+                              (artifact, action, canonical(metadata), data))
+
+        def client(envelope):
+            return self.call(envelope["operation"], envelope["body"])
+
+        [match] = search_artifacts(client, task_id=self.task, query="snapshot")["matches"]
+        target = dict(task_id=self.task, artifact_id=match["artifact_id"],
+                      action_id=match["action_id"], path=match["relative_path"])
+        self.assertEqual(read_artifact(client, **target), dict(metadata=metadata, data=data))
+        with self.assertRaisesRegex(ValueError, "identity or byte budget"):
+            read_artifact(client, **target, max_bytes=len(data) - 1)
+        with self.assertRaisesRegex(ValueError, "identity or byte budget"):
+            read_artifact(client, **(target | dict(path="other.txt")))
+
+        def altered(envelope):
+            response = client(envelope)
+            if envelope["body"]["offset"] == 0:
+                raw = base64.b64decode(response["data"])
+                response["data"] = base64.b64encode(b"X" + raw[1:]).decode()
+            return response
+
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            read_artifact(altered, **target)
+
     @unittest.skipUnless(hasattr(socket, "SO_PASSCRED"), "Linux kernel credentials only")
     def test_linux_transport_reads_actual_credentials_and_rejects_oversize(self):
         # Enable credentials before queueing, as the service listener must do.
