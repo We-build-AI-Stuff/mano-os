@@ -163,6 +163,18 @@ class DeliverySummaryTests(unittest.TestCase):
             rendered = summary.render(root, 'a'*40)
             self.assertIn('Verified app report in the human prompt | Reported by fixture', rendered)
             self.assertIn('    Build ' + 'a'*32 + ' passed.', rendered)
+            self.assertIn('    Browser HTML SHA-256 ' + 'd'*64, rendered)
+            self.assertIn('    Workspace API SHA-256 ' + 'e'*64, rendered)
+            for key in ('html_sha256', 'api_sha256'):
+                changed = browser | dict(website=browser['website'] | {key: '9'*64})
+                browser_path.write_text(json.dumps(changed))
+                rendered = summary.render(root, 'a'*40)
+                self.assertIn('Workspace API verified in private Chromium | Reported by fixture',
+                              rendered)
+                self.assertNotIn('## Verified workspace app report', rendered)
+                del changed['website'][key]
+                browser_path.write_text(json.dumps(changed))
+                self.assertNotIn('## Verified workspace app report', summary.render(root, 'a'*40))
             actions['build']['action_id'] = actions['build']['output']['action_id'] = '9'*32
             browser_path.write_text(json.dumps(browser))
             rendered = summary.render(root, 'a'*40)
