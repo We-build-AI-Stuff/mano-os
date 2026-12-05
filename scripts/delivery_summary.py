@@ -116,6 +116,19 @@ def website_api_reported(report):
                                                        'cpu.max': '50000 100000'})
 
 
+def workspace_app_report(browser, patch_digest):
+    actions = browser['website']['actions']
+    trace = browser['browser_trace']
+    return ('Workspace API and website report\n\n'
+               'Built private-browser.html and private-api.py.\n'
+               f"Build {actions['build']['action_id']} passed.\n"
+               f"Unit tests {actions['test']['action_id']} passed.\n"
+               f"API {browser['api']['action_id']} served {browser['api']['route']}.\n"
+               f"Chromium {browser['action_id']} showed {trace[0]['text']}, "
+               f"then {trace[2]['text']} after selecting {trace[1]['click']}.\n"
+               f"Workspace diff SHA-256 {patch_digest}\n").encode()
+
+
 def matches_file(directory, name, digest, *, limit, prefix=b''):
     if type(digest) is not str or not re.fullmatch('[a-f0-9]{64}', digest):
         return False
@@ -179,6 +192,13 @@ def render(directory, revision):
         and type(workflow.get('native_pam_approvals')) is int
         and workflow['native_pam_approvals'] == 4)
     workspace_api = website_api_reported(website)
+    app_report = None
+    if workspace_api and workspace_result_reported(directory, website.get('verified_result'),
+                                                   window):
+        publication = website['verified_result']
+        expected = workspace_app_report(website, publication['workspace_diff_sha256'])
+        if hashlib.sha256(expected).hexdigest() == publication['sha256']:
+            app_report = expected.decode('utf-8')
     rows = [
         ('Phase 0 architecture', architecture is not None
          and architecture.get('decision') == 'go-for-phase1-development'
@@ -190,8 +210,7 @@ def render(directory, revision):
          'Stock Debian with native approvals and a sandboxed browser'),
         ('Workspace API verified in private Chromium', workspace_api,
          'Task-local socket, exact action IDs, browser observations and kernel resource limits'),
-        ('Verified app report in the human prompt', workspace_api and workspace_result_reported(
-            directory, website.get('verified_result'), window),
+        ('Verified app report in the human prompt', app_report is not None,
          'Stock GTK report preview, source diff, broker verification, and human input canary'),
         ('Private Writer edit and PDF export', reported(desktop, (
             'native_pam_required', 'writer_edit_independently_verified',
@@ -223,6 +242,9 @@ def render(directory, revision):
     for label, passed, scope in rows:
         state = 'Reported by fixture' if passed else 'Not established in collected reports'
         lines.append(f'| {label} | {state} | {scope} |')
+    if app_report is not None:
+        lines += ['', '## Verified workspace app report', '']
+        lines.extend('    ' + line for line in app_report.splitlines())
     lines += ['', 'The full v2.1 release, integrated live-model MVP, authenticated coding',
         'delegates, physical 8 GB performance and signed OS installation remain separate',
         'acceptance gates. See `docs/DELIVERY.md` for the original requirements',

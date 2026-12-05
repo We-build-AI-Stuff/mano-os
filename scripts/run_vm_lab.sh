@@ -275,7 +275,7 @@ local-hostname: mano-runtime-stock
   ssh "${ssh_opts[@]}" lab@127.0.0.1 'sudo cloud-init status --wait'
   # Only the package and explicit test scripts enter this clean VM; no src/ or lab config.
   tar -cf - -C "$repo_root" scripts/guest_guard.sh scripts/ci_tty.py scripts/probe_stock_runtime.py \
-    scripts/probe_poweroff_restore.py scripts/probe_package_plans.py \
+    scripts/probe_poweroff_restore.py scripts/probe_package_plans.py scripts/delivery_summary.py \
     scripts/probe_root_package_stop.py scripts/probe_private_desktop_client.py \
     scripts/install_stock_runtime.sh tests/desktop/stock_prompt_contract.py | \
     ssh "${ssh_opts[@]}" lab@127.0.0.1 'sudo mkdir -p /opt/mano-lab; sudo tar -xf - -C /opt/mano-lab'

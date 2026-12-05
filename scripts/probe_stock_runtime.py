@@ -19,6 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ci_tty import native_terminal
+from delivery_summary import workspace_app_report
 from probe_poweroff_restore import PoweroffRestore
 
 ROOT = Path("/opt/mano-lab")
@@ -668,16 +669,7 @@ def publish_browser_result(managed, password, approvals, browser):
             changes.append('\n\\ No newline at end of file\n')
     patch = ''.join(changes).encode()
     patch_digest = hashlib.sha256(patch).hexdigest()
-    actions = browser['website']['actions']
-    trace = browser['browser_trace']
-    content = ('Workspace API and website report\n\n'
-               'Built private-browser.html and private-api.py.\n'
-               f"Build {actions['build']['action_id']} passed.\n"
-               f"Unit tests {actions['test']['action_id']} passed.\n"
-               f"API {browser['api']['action_id']} served {browser['api']['route']}.\n"
-               f"Chromium {browser['action_id']} showed {trace[0]['text']}, "
-               f"then {trace[2]['text']} after selecting {trace[1]['click']}.\n"
-               f"Workspace diff SHA-256 {patch_digest}\n").encode()
+    content = workspace_app_report(browser, patch_digest)
     filename = 'workspace-app-report.txt'
     digest = hashlib.sha256(content).hexdigest()
     program = ('from pathlib import Path\n'
