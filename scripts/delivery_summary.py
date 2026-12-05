@@ -124,6 +124,8 @@ def workspace_app_report(browser, patch_digest):
                f"Build {actions['build']['action_id']} passed.\n"
                f"Unit tests {actions['test']['action_id']} passed.\n"
                f"API {browser['api']['action_id']} served {browser['api']['route']}.\n"
+               f"Browser HTML SHA-256 {browser['website']['html_sha256']}\n"
+               f"Workspace API SHA-256 {browser['website']['api_sha256']}\n"
                f"Chromium {browser['action_id']} showed {trace[0]['text']}, "
                f"then {trace[2]['text']} after selecting {trace[1]['click']}.\n"
                f"Workspace diff SHA-256 {patch_digest}\n").encode()
