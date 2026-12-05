@@ -7,6 +7,26 @@ from .intake import parse
 
 ACTION_STATES = {'intent', 'executing', 'done', 'failed', 'unknown'}
 APPROVAL_STATES = {'pending', 'approved', 'expired', 'revoked'}
+CONTROLLER_STATES = {
+    'claimed': 'Checking the request',
+    'awaiting_model_grant': 'Waiting for model disclosure approval',
+    'model_queued': 'Model request queued',
+    'model_running': 'Waiting for the model response',
+    'awaiting_grant': 'Waiting for action approval',
+    'queued': 'Action queued',
+    'running': 'Action running',
+    'verifying': 'Waiting for independent verification',
+    'completed': 'Action verified',
+    'failed': 'Action failed',
+    'model_failed': 'Model request failed',
+    'unknown_effect': 'Action outcome uncertain',
+    'model_unknown_effect': 'Model request outcome uncertain',
+    'controller_uncertain': 'Controller outcome uncertain',
+    'read_ready': 'Workspace read ready',
+    'write_published': 'Workspace write published',
+    'package_plan_ready': 'Package forecast ready',
+    'stopped': 'Stopped by Emergency Stop',
+}
 WORKFLOW_STATES = {
     'ready': 'ready',
     'awaiting_grant': 'waiting for approval',
@@ -27,7 +47,8 @@ def packet(prompt_id):
 
 def parse_snapshot(value, expected):
     fields = {'prompt', 'action_count', 'actions', 'approvals'}
-    if not isinstance(value, dict) or set(value) not in (fields, fields | {'workflow'}):
+    allowed = fields | {'workflow', 'controller'}
+    if not isinstance(value, dict) or not fields <= set(value) <= allowed:
         raise ValueError('Invalid human task snapshot')
     prompt = parse(value['prompt'], expected)
     count, actions, approvals = value['action_count'], value['actions'], value['approvals']
@@ -59,6 +80,12 @@ def parse_snapshot(value, expected):
         seen.add(item['approval_id'])
     result = dict(prompt=prompt, action_count=count, actions=[dict(a) for a in actions],
                   approvals=[dict(a) for a in approvals])
+    if 'controller' in value:
+        phase = value['controller']
+        if (prompt['task_id'] is None or not isinstance(phase, str)
+                or phase not in CONTROLLER_STATES):
+            raise ValueError('Invalid controller progress')
+        result['controller'] = phase
     if 'workflow' in value:
         workflow = value['workflow']
         if (prompt['task_id'] is None or not isinstance(workflow, dict)

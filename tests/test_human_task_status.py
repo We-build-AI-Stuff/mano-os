@@ -102,6 +102,38 @@ class HumanTaskStatusTests(unittest.TestCase):
         self.state.emergency_stop()
         self.assertEqual(self.read()['approvals'][-1]['state'], 'revoked')
 
+    def test_controller_progress_is_read_only_and_reflects_revocation(self):
+        from mano_broker.core_cycles import CoreCycles
+
+        self.state.db.execute("INSERT INTO meta VALUES('native_generation',0)")
+        prompt = self.prompts.submit(human_uid=1002, request_key='d'*32,
+            prompt='private model prompt', boot_id='boot')['id']
+        cycles = CoreCycles(self.state)
+        claim = cycles.claim(human_uid=1002, model='synthetic', max_output_tokens=100,
+                            now=10, boot_id='boot')
+        self.assertEqual(claim['prompt_id'], prompt)
+        self.prompts.claim(prompt, human_uid=1002, boot_id='boot')
+        task = self.state.create_task(human_uid=1002, caller_uid=1005, mode='supervised',
+            resource_id='c'*32, classification='internal', boot_id='boot')
+        self.prompts.attach(prompt, task, human_uid=1002, boot_id='boot')
+        current = self.read(prompt_id=prompt)
+        self.assertEqual(current['controller'], 'claimed')
+        model = Intake()
+        model.select(current['prompt'])
+        cycles.finish(human_uid=1002, prompt_id=prompt, nonce=claim['nonce'],
+                      status='awaiting_model_grant', now=12, boot_id='boot')
+        before = self.state.db.total_changes
+        current = self.read(prompt_id=prompt)
+        model.update_snapshot(model.token(), current)
+        self.assertIn('Waiting for model disclosure approval', model.display())
+        self.assertEqual(self.state.db.total_changes, before)
+        for secret in (claim['nonce'], 'synthetic', 'private model prompt'):
+            self.assertNotIn(secret, canonical(current))
+        with self.assertRaises(ValueError):
+            parse_snapshot(current | dict(controller='model output canary'), prompt)
+        self.state.emergency_stop()
+        self.assertEqual(self.read(prompt_id=prompt)['controller'], 'stopped')
+
     def test_wrong_human_boot_task_binding_and_untrusted_control_denied(self):
         for changes in (dict(human_uid=1003), dict(human_uid=True), dict(boot_id='old')):
             with self.assertRaises((Denied, ValueError)):

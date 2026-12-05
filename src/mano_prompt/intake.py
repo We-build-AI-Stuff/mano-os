@@ -79,7 +79,7 @@ class Intake:
         return True
 
     def display(self):
-        from .task_status import WORKFLOW_STATES
+        from .task_status import CONTROLLER_STATES, WORKFLOW_STATES
 
         value = self.current
         if value is None:
@@ -90,6 +90,9 @@ class Intake:
         if self.activity is not None:
             if value['task_id'] is not None:
                 lines[0] = 'Workspace ready; journal status below'
+            controller = self.activity.get('controller')
+            if controller is not None:
+                lines[0] = CONTROLLER_STATES[controller]
             workflow = self.activity.get('workflow')
             if workflow is not None:
                 state = WORKFLOW_STATES[workflow['state']]
