@@ -145,6 +145,42 @@ class DesktopSession:
             self.uncertain = True
             raise
 
+    def verify_browser_change(self, *, button, test_id, before, after, screenshot_path):
+        """Observe one approved page interaction; leave durable verification to the broker."""
+        if 'browser_path' not in self.config:
+            raise ValueError('Browser verification requires an approved browser page')
+        protocol.text(button, 128)
+        protocol.text(test_id, 128)
+        protocol.text(before, 2048, empty=True)
+        protocol.text(after, 2048, empty=True)
+        protocol.workspace_path(screenshot_path, '.png')
+        if before == after:
+            raise ValueError('Browser verification requires a change in text')
+
+        initial = self.command('browser_text', test_id=test_id)['result'].get('text')
+        if initial != before:
+            raise ValueError('Browser initial text did not match; no click was sent')
+        click = self.command('browser_click', name=button)['result']
+        if click.get('submitted') is not True:
+            self.uncertain = True
+            raise ValueError('Browser click outcome is uncertain')
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            observed = self.command('browser_text', test_id=test_id)['result'].get('text')
+            if observed == after:
+                screenshot = self.command('screenshot', path=screenshot_path)['result']
+                if screenshot.get('path') != screenshot_path:
+                    self.uncertain = True
+                    raise ValueError('Browser screenshot path did not match')
+                return dict(action_id=self.transport.action_id, locator_text=observed,
+                            screenshot=screenshot, untrusted=True, effect_verified=False,
+                            browser_trace=[dict(test_id=test_id, text=initial), dict(click=button),
+                                           dict(test_id=test_id, text=observed)])
+            time.sleep(.15)
+        self.uncertain = True
+        raise TimeoutError('Browser result was not observed after one click')
+
     def stop(self):
         """Cancel this owned action, including when desktop input is uncertain."""
         try:

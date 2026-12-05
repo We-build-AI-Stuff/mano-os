@@ -563,24 +563,11 @@ try:
     assert browser['renderer_filters_verified'] is True and browser['local_pipe'] is True
     assert browser['renderer_filter_counts'] and all(
         count>browser['browser_filter_count'] for count in browser['renderer_filter_counts'])
-    initial=desktop.command('browser_text', test_id='result')['result']['text']
-    assert initial=='waiting'
-    desktop.command('browser_click', name='Verify')
-    deadline=time.monotonic()+5
-    while time.monotonic()<deadline:
-        observed=desktop.command('browser_text', test_id='result')['result']['text']
-        if observed=='42':
-            break
-        time.sleep(.15)
-    else:
-        raise AssertionError('The workspace API did not update the browser result')
-    image=desktop.command('screenshot', path='private-browser.png')['result']
+    witness=desktop.verify_browser_change(button='Verify',test_id='result',before='waiting',
+                                         after='42',screenshot_path='private-browser.png')
+    assert witness['untrusted'] is True and witness['effect_verified'] is False
     desktop.command('close')
-    print(json.dumps(dict(action_id=desktop.transport.action_id, status=status,
-                          locator_text=observed, screenshot=image,
-                          browser_trace=[dict(test_id='result', text=initial),
-                                         dict(click='Verify'),
-                                         dict(test_id='result', text=observed)])))
+    print(json.dumps(witness | dict(status=status)))
 finally:
     if not desktop.closed:
         desktop.stop()
