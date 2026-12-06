@@ -174,3 +174,30 @@ off, boots again, and requires automatic runtime-target activation and denial of
 old, still-unexpired unused grant while task data persist. It then checks a fresh
 postboot workflow and native human Stop. Physical input, login-manager integration,
 hardware performance and the full original distribution gates remain separate.
+
+## Verify release media before installation
+
+Publish a `SHA256SUMS` file containing only the chosen runtime package and ISO.
+Generate it from their basenames in the release directory. Sign it on the
+release signing machine with the approved OpenPGP key.
+
+```sh
+sha256sum mano-runtime_VERSION_amd64.deb mano-os_VERSION_amd64.iso > SHA256SUMS
+gpg --local-user "$MANO_RELEASE_FINGERPRINT" --digest-algo SHA256 \
+    --output SHA256SUMS.sig --detach-sign SHA256SUMS
+```
+
+Obtain the approved full primary key fingerprint and exported public keyring
+through the release trust channel. Run the verifier on both downloaded files.
+
+```sh
+python3 scripts/verify_release_media.py --manifest SHA256SUMS \
+    --signature SHA256SUMS.sig --keyring mano-release.gpg \
+    --fingerprint "$MANO_RELEASE_FINGERPRINT" \
+    --package mano-runtime_VERSION_amd64.deb --image mano-os_VERSION_amd64.iso
+```
+
+The verifier needs Python 3.11 or newer and `gpgv`. A successful run confirms
+the signature and both file digests. This is a release verification procedure.
+Current prototype CI packages are unsigned, and CI exercises signing with an
+ephemeral test key.
