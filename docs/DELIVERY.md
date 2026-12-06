@@ -1,6 +1,6 @@
 # Delivery ledger — mano-OS v2.1
 
-Updated 2026-12-02. This is the delivery status against the unchanged
+Updated 2026-12-07. This is the delivery status against the unchanged
 [original specification](spec-v2.1.md), not a new or reduced project scope.
 The specification is byte-identical to the supplied README; SHA-256:
 `6d320e79ad62a44afea04fcf305432ec56dcdc5061e6cfcef55d113b7101eace`.
@@ -38,21 +38,23 @@ None alone closes a phase or proves the requested version complete.
 | Audited runtime baseline | `7f255805d3b1d6c1f7b5485f1b2ea4e6db7a79f6`, including merged PR148 | Native result viewer and recorded-project download verified at their indexed revisions; full version incomplete |
 | Workspace evidence | [Published evidence index](phase-1-workspace-evidence.md), [run 41871350554](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/41871350554) | Downloaded source/log hashes and action/artifact bindings checked; scoped Phase 1 measurements are published and the integrated MVP remains open |
 | Installed Chromium and workspace API | Main merge `67b6b92793ea3aa961528379eb992f24c5e4f760`; [verified stock Debian run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/46816812173) | Separate build, unit-test, API and browser actions, observed page result, bounded kernel resources and browser cleanup |
-| Workflow progress in the prompt | [PR #174](https://github.com/We-build-AI-Stuff/mano-os/pull/174), [Debian run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/46813470169) | Recorded workflow shows the approval step, verified result and revocation after native Stop |
+| Verified website report in the native prompt | [PR #178](https://github.com/We-build-AI-Stuff/mano-os/pull/178), [PR #177](https://github.com/We-build-AI-Stuff/mano-os/pull/177), [main Debian run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/47640582522) | The fixed website fixture linked the report to the observed browser result and both HTML and API source digests. The installed GTK window displayed it while preserving the human draft and focus. |
+| Broker journal for the workspace fixture | [PR #182](https://github.com/We-build-AI-Stuff/mano-os/pull/182), [Debian VM run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/47685457032) | The broker recorded five distinct successful actions for build, test, API, browser and report under one task. The report action matched the verified result. |
+| Workflow progress in the prompt | [PR #174](https://github.com/We-build-AI-Stuff/mano-os/pull/174), [PR #179](https://github.com/We-build-AI-Stuff/mano-os/pull/179), [controller VM run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/47683013771) | The recorded workflow shows approval, the verified result and revocation after Stop. The installed broker lets the human prompt read the live controller's waiting-for-model-permission state without exposing the provider key source. |
+| Offline release verification | [PR #180](https://github.com/We-build-AI-Stuff/mano-os/pull/180), [GnuPG test run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/47640868152) and [main CI](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/47642828283) | The verifier checks the signed checksum manifest against the expected signing key and media bytes. Tests use disposable keys and fixtures. Production-signed media and updates remain open. |
+| Development live and installer ISO | [PR #181](https://github.com/We-build-AI-Stuff/mano-os/pull/181), [PR #184](https://github.com/We-build-AI-Stuff/mano-os/pull/184), [BIOS and UEFI image run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/47646435942) | `live-build` produced a Debian 13 amd64 ISO with `mano-runtime` installed in its live filesystem. BIOS and UEFI guests reached the Debian console login without a writable disk. CI verified the built ISO and package against an ephemeral signed manifest. |
 | Package apply | [PR #134](https://github.com/We-build-AI-Stuff/mano-os/pull/134), 191 changed files and 28,977 additions at audit time | Unmerged; source/runtime and publication integrity still incomplete |
 | Latest package lab evidence | [Run 41794862656](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/41794862656), head `9d8c491` | All three CI jobs and 46 external staging checks passed; specific held-file evidence, not phase completion |
 | Unpushed package experiments | Kernel-event collector/parser drafts remain in the original local checkout | Not included in main or the accepted CI head |
 
 ## Next delivery milestone
 
-**Show the verified website report in the installed prompt.** The existing
-website fixture builds and tests a page and API through approved broker actions,
-then verifies an interaction in private Chromium. The next evidence includes
-the report and source diff, the report's broker verification, and the human
-window's displayed result and preserved input. The separate Writer fixture
-edits, saves and exports a document, then checks the PDF text against the saved
-ODT. The accessibility probe observed the opened Writer document on the private
-session bus.
+**Exercise the workspace workflow with a live AI provider in the installed
+runtime.** The fixed Debian website fixture covers build, tests, a private API,
+Chromium verification and a report in the human prompt. The remaining acceptance
+test needs a live provider to drive the steps through the installed runtime,
+with approval and Stop evidence from the same run. The separate Writer fixture
+edits, saves and exports a document and checks the PDF text against the saved ODT.
 
 The [Phase 1 measurements](phase-1-measurements.md) report a selected native
 workflow, a named access-denial cohort, and memory and OOM observations. The
@@ -181,16 +183,16 @@ VM resource/negative tests; physical 8 GB acceptance open. [Existing implementat
 
 ### Phase 7 — Bootable mano-OS distribution
 
-Development runtime package; signed installable distribution not accepted. [Existing implementation notes](architecture/0087-prototype-runtime-package.md).
+Development runtime package and live ISO with BIOS and UEFI boot evidence. Secure Boot, production signing, and installation acceptance remain open. [Existing implementation notes](architecture/0087-prototype-runtime-package.md).
 
 | ID | Original build/test requirement | Current evidence or remaining gap |
 | --- | --- | --- |
-| P7-1 | Build custom Debian-based image with `live-build` or `mkosi` (tool decision by experiment). | No accepted custom installable OS image established by this audit. |
-| P7-2 | Pin build inputs including base repository snapshot; retain security-update mechanism. | Current CI bootstraps from a current Debian cloud image; fully pinned release inputs/signature verification incomplete. |
+| P7-1 | Build custom Debian-based image with `live-build` or `mkosi` (tool decision by experiment). | The [merged image build](https://github.com/We-build-AI-Stuff/mano-os/pull/181) uses `live-build` to produce a development ISO with Debian Installer. BIOS and UEFI live boot passed. Fresh installation remains open. |
+| P7-2 | Pin build inputs including base repository snapshot; retain security-update mechanism. | The image workflow pins the Debian builder container by digest. A pinned release repository snapshot and the security-update mechanism remain open. |
 | P7-3 | Configure prompt-first boot, login, compositor isolation, services and user onboarding. | Prototype Sway/runtime setup exists; distribution onboarding/boot acceptance incomplete. |
 | P7-4 | Provide AI API configuration, user policy setup, mode selection and hardware diagnostics. | Native provider setup and permission controls exist; complete installer configuration/hardware diagnostics incomplete. |
-| P7-5 | Provide signed packages/image, update/rollback and recovery boot option. | Runtime package is unsigned; signed image/package/update/recovery acceptance incomplete. |
-| P7-6 | Fresh install smoke tests in a VM and on one 8 GB physical machine. | Clean-Debian runtime fixture exists; fresh OS-image VM and physical installation acceptance incomplete. |
+| P7-5 | Provide signed packages/image, update/rollback and recovery boot option. | Offline signed-manifest verification is on main. Production signing, update, rollback and recovery boot acceptance remain open. |
+| P7-6 | Fresh install smoke tests in a VM and on one 8 GB physical machine. | The development ISO reached the live login in diskless BIOS and UEFI VMs. Installation to disk and physical acceptance remain open. |
 
 ## Original phase exit criteria
 
