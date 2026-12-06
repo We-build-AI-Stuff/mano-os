@@ -153,6 +153,13 @@ def main():
         assert build["revision"] == source["revision"]
         assert build["source_date_epoch"] == source["epoch"]
         assert not POLICY.exists()
+        hardware = json.loads(command(
+            "/usr/sbin/runuser", "-u", "mano-human", "--", "/usr/bin/mano-doctor", "--json"
+        ).stdout)
+        assert hardware["architecture"] == "x86_64"
+        assert hardware["cpu_threads_available"] > 0
+        assert 0 < hardware["memory_kib"]["available"] <= hardware["memory_kib"]["total"]
+        assert 0 < hardware["root_storage_bytes"]["available"] <= hardware["root_storage_bytes"]["total"]
         sockets = installed_python(
             "import json;from mano_runtime.administration import SOCKETS;print(json.dumps(SOCKETS))"
         )
@@ -332,6 +339,7 @@ print(json.dumps(control_request('prompt_context',dict(prompt_id=json.load(sys.s
             reproducibility_scope="same guest source/wheels/toolchain; "
             "independent staging directories",
             verified_installed_payload_files=payload_count,
+            unprivileged_hardware_diagnostics=hardware,
             services_inactive_on_install=True,
             no_key_and_disabled_defaults=True,
             explicit_enable_preserved_on_reinstall_removed_on_uninstall=True,

@@ -148,6 +148,10 @@ Wayland session or run `sway -c /usr/share/mano-runtime/human-sway.conf` from a 
 human session with its own D-Bus/runtime environment. The original desktop default
 is not changed. The controller timer and paid model configuration remain separate.
 
+Run `mano-doctor` as the ordinary user to check CPU availability, memory, swap,
+root storage, firmware and graphics render devices before enabling the runtime.
+Use `mano-doctor --json` to collect the same readings for troubleshooting.
+
 The package includes `mano-prompt`, `mano-mode`, `mano-approve`, Root `mano-task`
 and `mano-core-step`, and `/usr/libexec/mano-stop`. Human prompt submission is intent;
 it does not itself provision a task or approve execution. Root task provisioning
