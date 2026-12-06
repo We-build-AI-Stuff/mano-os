@@ -1,4 +1,20 @@
-# Active: approved private Chromium worker
+# Active: verified website result in the installed prompt
+
+Main `67b6b92793ea3aa961528379eb992f24c5e4f760` includes the approved
+Chromium and workspace API fixture. PR #175's run `46816812173` verified
+the native build and tests, task-local API, semantic browser trace, kernel
+limits, changed approval arguments, and cleanup. The result viewer needs
+to show the verified report and preserve the human prompt's input before
+this recorded website journey is evidenced end to end.
+
+PR #177 tracks the report and GTK window witness. Its first native run
+`46817781388` reached the stock prompt but failed while trying to focus
+the entry through AT-SPI. The change checks the human window's Sway focus
+and draft text separately. Review the exact-head artifact before claiming
+the installed GTK result. Live-model orchestration, physical validation,
+and the signed OS release remain open.
+
+## Earlier checkpoint: approved private Chromium worker
 
 Main 9b246a7 includes the packaged Playwright driver, independent Chromium
 renderer-filter evidence, and the terminal interrupt fixture repair. Its
