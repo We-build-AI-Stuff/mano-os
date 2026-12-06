@@ -1,0 +1,73 @@
+name: Debian installation image
+on:
+  pull_request:
+    paths:
+      - .github/workflows/live-image.yml
+      - scripts/build_live_image.sh
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Prepare the disposable image builder
+        run: |
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge $((14 * 1024 * 1024))
+          mkdir -p "$RUNNER_TEMP/mano-media" "$RUNNER_TEMP/mano-image-evidence"
+          bash scripts/install_ci_ubuntu_deps.sh qemu-system-x86 xorriso squashfs-tools
+      - name: Build a Debian live and installer ISO
+        run: |
+          set -o pipefail
+          docker pull debian:13
+          builder=$(docker image inspect --format '{{.Id}}' debian:13)
+          printf '%s\n' "$builder" > "$RUNNER_TEMP/mano-image-evidence/builder-image.txt"
+          docker run --rm --privileged --env GITHUB_ACTIONS=true \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/mano-media,target=/output" \
+            "$builder" bash /source/scripts/build_live_image.sh "$GITHUB_SHA" "$(git show -s --format=%ct)" \
+            2>&1 | tee "$RUNNER_TEMP/mano-image-evidence/build.log"
+      - name: Inspect and boot the ISO without a writable disk
+        run: |
+          set -euo pipefail
+          media="$RUNNER_TEMP/mano-media"
+          report="$RUNNER_TEMP/mano-image-evidence"
+          iso="$media/mano-os-development_amd64.iso"
+          (cd "$media" && sha256sum --strict -c SHA256SUMS)
+          xorriso -indev "$iso" -report_el_torito plain -find / -type f -exec lsdl \
+            > "$report/iso-layout.txt" 2>&1
+          grep -q '/install\.amd/' "$report/iso-layout.txt"
+          xorriso -osirrox on -indev "$iso" -extract /live/filesystem.squashfs "$RUNNER_TEMP/live.squashfs"
+          unsquashfs -cat "$RUNNER_TEMP/live.squashfs" var/lib/dpkg/status > "$report/installed-packages.txt"
+          awk 'BEGIN {RS=""; FS="\n"} /^Package: mano-runtime\n/ && /Status: install ok installed/ {found=1} END {exit !found}' \
+            "$report/installed-packages.txt"
+          qemu-system-x86_64 -m 3072 -smp 2 -display none -monitor none -nic none -no-reboot \
+            -boot order=d -cdrom "$iso" -serial "file:$report/serial.log" &
+          guest=$!
+          trap 'kill "$guest" 2>/dev/null || true; wait "$guest" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 120); do
+            if [[ -f "$report/serial.log" ]] && grep -aq 'mano login:' "$report/serial.log"; then
+              printf 'BIOS boot reached the Debian live login on ttyS0.\n' > "$report/boot-result.txt"
+              exit 0
+            fi
+            kill -0 "$guest"
+            sleep 2
+          done
+          exit 1
+      - name: Upload installation media candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mano-development-media-${{ github.sha }}
+          path: ${{ runner.temp }}/mano-media/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload image build and boot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mano-image-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/mano-image-evidence/
+          retention-days: 7
