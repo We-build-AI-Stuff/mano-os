@@ -23,9 +23,10 @@ jobs:
       - name: Build a Debian live and installer ISO
         run: |
           set -o pipefail
-          docker pull debian:13
-          builder=$(docker image inspect --format '{{.Id}}' debian:13)
-          printf '%s\n' "$builder" > "$RUNNER_TEMP/mano-image-evidence/builder-image.txt"
+          image=debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+          docker pull --platform linux/amd64 "$image"
+          builder=$(docker image inspect --format '{{.Id}}' "$image")
+          printf '%s\n%s\n' "$image" "$builder" > "$RUNNER_TEMP/mano-image-evidence/builder-image.txt"
           git archive "$GITHUB_SHA" | tar -xf - -C "$RUNNER_TEMP/mano-source"
           docker run --rm --privileged --env GITHUB_ACTIONS=true \
             --mount "type=bind,source=$RUNNER_TEMP/mano-source,target=/source,readonly" \
@@ -39,6 +40,7 @@ jobs:
           report="$RUNNER_TEMP/mano-image-evidence"
           iso="$media/mano-os-development_amd64.iso"
           (cd "$media" && sha256sum --strict -c SHA256SUMS)
+          cp "$media/SHA256SUMS" "$report/verified-media-sha256.txt"
           xorriso -indev "$iso" -report_el_torito plain -find / -type f -exec lsdl \
             > "$report/iso-layout.txt" 2>&1
           grep -Fq "'/install/vmlinuz'" "$report/iso-layout.txt"
