@@ -92,9 +92,16 @@ EOF
 } > "$work/ci-initrd.gz"
 disk="$work/target.qcow2"
 qemu-img create -f qcow2 "$disk" 12G
-guest=(qemu-system-x86_64 -m 3072 -smp 2 -display none -monitor none -nic none -no-reboot
+accel=tcg
+cpu=qemu64
+if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+    accel=kvm
+    cpu=host
+fi
+printf 'QEMU accelerator: %s\n' "$accel" | tee "$report/install-accelerator.txt"
+guest=(qemu-system-x86_64 -accel "$accel" -cpu "$cpu" -m 3072 -smp 2 -display none -monitor none -nic none -no-reboot
     -drive "file=$disk,format=qcow2,if=virtio")
-timeout --kill-after=15s 12m "${guest[@]}" -cdrom "$iso" -kernel "$work/vmlinuz" \
+timeout --kill-after=15s 25m "${guest[@]}" -cdrom "$iso" -kernel "$work/vmlinuz" \
     -initrd "$work/ci-initrd.gz" -append 'auto=true priority=critical console=ttyS0,115200n8 DEBIAN_FRONTEND=text' \
     -serial "file:$report/installer-serial.log"
 # Boot the installed disk without an ISO or a host-provided kernel or initrd.
