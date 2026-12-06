@@ -3,6 +3,7 @@
 import json
 
 from .approvals import clock, effective_state
+from .core_cycles import TERMINAL, WAITING
 from .prompts import Prompts
 from .state import Denied
 
@@ -23,6 +24,21 @@ def snapshot(state, *, human_uid, prompt_id, boot_id, now, runtime=None):
                                 (task_id,)).fetchone()
         if task is None or (task['human_uid'], task['boot_id']) != (human_uid, boot_id):
             raise Denied('Prompt task does not belong to this human and boot')
+        cycle = state.db.execute(
+            'SELECT state,status,epoch,generation FROM core_cycles '
+            'WHERE prompt_id=? AND human_uid=?',
+            (prompt_id, human_uid)).fetchone()
+        if cycle is not None:
+            phase = cycle['status']
+            valid = {'running': {'claimed'}, 'waiting': WAITING, 'terminal': TERMINAL,
+                     'unknown': {'controller_uncertain', 'stopped'}}
+            if phase not in valid.get(cycle['state'], set()):
+                raise Denied('Invalid controller progress')
+            if cycle['state'] in {'running', 'waiting'} and (state.meta('latched')
+                    or cycle['epoch'] != state.meta('epoch')
+                    or cycle['generation'] != state.meta('native_generation')):
+                phase = 'controller_uncertain'
+            result['controller'] = phase
         result['action_count'] = state.db.execute(
             'SELECT count(*) FROM actions WHERE task_id=?', (task_id,)).fetchone()[0]
         rows = state.db.execute(
