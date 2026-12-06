@@ -635,8 +635,36 @@ finally:
     report_path = OUT / 'stock-private-browser.json'
     report_path.write_text(json.dumps(report, indent=2) + '\n')
     report['verified_result'] = publish_browser_result(managed, password, approvals, report)
+    report['action_journal'] = workspace_app_journal(managed, approvals, report)
     report_path.write_text(json.dumps(report, indent=2) + '\n')
     return report
+
+
+def workspace_app_journal(managed, approvals, report):
+    """Collect the five public action records without exporting requests or grants."""
+    task_id = managed['context']['task_id']
+    steps = {step: item['action_id'] for step, item in report['website']['actions'].items()}
+    steps.update(api=report['api']['action_id'], browser=report['action_id'],
+                 report=report['verified_result']['action_id'])
+    assert set(steps) == {'build', 'test', 'api', 'browser', 'report'}
+    assert len(set(steps.values())) == len(steps)
+
+    def terminal(action_id):
+        result = approvals.public('status', dict(task_id=task_id, action_id=action_id),
+                                  managed['caller_name'])
+        assert result['ok'] is True
+        action = result['action']
+        assert action['task_id'] == task_id and action['id'] == action_id
+        return action if action['state'] in {'done', 'failed', 'unknown'} else None
+
+    journal = {step: wait(lambda action_id=action_id: terminal(action_id), timeout=8)
+               for step, action_id in steps.items()}
+    for step, action in journal.items():
+        assert action['state'] == 'done' and action['exit_code'] == 0, (step, action)
+        assert action['verified'] == int(step == 'report'), (step, action)
+        assert re.fullmatch(r'[a-f0-9]{64}', action['proposal_digest'])
+    assert journal['report'] == report['verified_result']['journal']
+    return journal
 
 
 def publish_browser_result(managed, password, approvals, browser):
