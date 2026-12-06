@@ -84,15 +84,18 @@ StandardOutput=journal+console
 StandardError=journal+console
 EOF
 
-# This injection is applied to a private copy of the installer initrd, never the released ISO.
-(cd "$seed" && printf '%s\n' preseed.cfg mano-ci-install-witness mano-ci-first-boot mano-ci-first-boot.service \
-    | cpio --quiet -o -H newc | gzip -n) >> "$work/initrd.gz"
+# ISO files may be read-only. Add the test answers to a separate initrd.
+{
+    cat "$work/initrd.gz"
+    (cd "$seed" && printf '%s\n' preseed.cfg mano-ci-install-witness mano-ci-first-boot mano-ci-first-boot.service \
+        | cpio --quiet -o -H newc | gzip -n)
+} > "$work/ci-initrd.gz"
 disk="$work/target.qcow2"
 qemu-img create -f qcow2 "$disk" 12G
 guest=(qemu-system-x86_64 -m 3072 -smp 2 -display none -monitor none -nic none -no-reboot
     -drive "file=$disk,format=qcow2,if=virtio")
 timeout --kill-after=15s 12m "${guest[@]}" -cdrom "$iso" -kernel "$work/vmlinuz" \
-    -initrd "$work/initrd.gz" -append 'auto=true priority=critical console=ttyS0,115200n8 DEBIAN_FRONTEND=text' \
+    -initrd "$work/ci-initrd.gz" -append 'auto=true priority=critical console=ttyS0,115200n8 DEBIAN_FRONTEND=text' \
     -serial "file:$report/installer-serial.log"
 # Boot the installed disk without an ISO or a host-provided kernel or initrd.
 timeout --kill-after=15s 6m "${guest[@]}" -boot order=c -serial "file:$report/installed-serial.log"
