@@ -9,6 +9,7 @@ from mano_broker.human_status import snapshot
 from mano_broker.ipc import Peer
 from mano_broker.prompts import Prompts
 from mano_broker.protocol import ActionRequest, canonical
+from mano_broker.runtime import Runtime
 from mano_broker.state import Denied, State
 from mano_prompt.intake import Intake
 from mano_prompt.status_refresh import StatusRefresh
@@ -102,7 +103,7 @@ class HumanTaskStatusTests(unittest.TestCase):
         self.state.emergency_stop()
         self.assertEqual(self.read()['approvals'][-1]['state'], 'revoked')
 
-    def test_controller_progress_is_read_only_and_reflects_revocation(self):
+    def start_controller(self):
         from mano_broker.core_cycles import CoreCycles
 
         self.state.db.execute("INSERT INTO meta VALUES('native_generation',0)")
@@ -116,6 +117,10 @@ class HumanTaskStatusTests(unittest.TestCase):
         task = self.state.create_task(human_uid=1002, caller_uid=1005, mode='supervised',
             resource_id='c'*32, classification='internal', boot_id='boot')
         self.prompts.attach(prompt, task, human_uid=1002, boot_id='boot')
+        return prompt, cycles, claim
+
+    def test_controller_progress_is_read_only_and_reflects_revocation(self):
+        prompt, cycles, claim = self.start_controller()
         current = self.read(prompt_id=prompt)
         self.assertEqual(current['controller'], 'claimed')
         model = Intake()
@@ -133,6 +138,20 @@ class HumanTaskStatusTests(unittest.TestCase):
             parse_snapshot(current | dict(controller='model output canary'), prompt)
         self.state.emergency_stop()
         self.assertEqual(self.read(prompt_id=prompt)['controller'], 'stopped')
+        self.state.db.execute("UPDATE meta SET value=0 WHERE key='latched'")
+        self.assertEqual(self.read(prompt_id=prompt)['controller'], 'stopped')
+
+    def test_restart_does_not_report_an_emergency_stop(self):
+        prompt, cycles, claim = self.start_controller()
+        cycles.finish(human_uid=1002, prompt_id=prompt, nonce=claim['nonce'],
+                      status='awaiting_model_grant', now=12, boot_id='boot')
+        runtime = Runtime(self.state, boot_id='boot')
+        try:
+            current = self.read(prompt_id=prompt)
+            self.assertEqual(current['controller'], 'controller_uncertain')
+            self.assertEqual(self.state.meta('latched'), 0)
+        finally:
+            runtime.close()
 
     def test_wrong_human_boot_task_binding_and_untrusted_control_denied(self):
         for changes in (dict(human_uid=1003), dict(human_uid=True), dict(boot_id='old')):

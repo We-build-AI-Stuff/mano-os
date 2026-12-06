@@ -31,13 +31,13 @@ def snapshot(state, *, human_uid, prompt_id, boot_id, now, runtime=None):
         if cycle is not None:
             phase = cycle['status']
             valid = {'running': {'claimed'}, 'waiting': WAITING, 'terminal': TERMINAL,
-                     'unknown': {'controller_uncertain'}}
+                     'unknown': {'controller_uncertain', 'stopped'}}
             if phase not in valid.get(cycle['state'], set()):
                 raise Denied('Invalid controller progress')
-            if cycle['state'] != 'terminal' and (state.meta('latched')
+            if cycle['state'] in {'running', 'waiting'} and (state.meta('latched')
                     or cycle['epoch'] != state.meta('epoch')
                     or cycle['generation'] != state.meta('native_generation')):
-                phase = 'stopped'
+                phase = 'controller_uncertain'
             result['controller'] = phase
         result['action_count'] = state.db.execute(
             'SELECT count(*) FROM actions WHERE task_id=?', (task_id,)).fetchone()[0]
