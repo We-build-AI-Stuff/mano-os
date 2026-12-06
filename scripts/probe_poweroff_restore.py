@@ -87,12 +87,17 @@ class PoweroffRestore:
                 json.dumps(dict(mode=body["mode"], events=events), indent=2) + "\n")
             raise
 
-    def approval(self, managed, proposed, password, *, cancel_first=False):
+    def approval(self, managed, proposed, password, *, cancel_first=False, artifact_contract=None):
         response = self.public("request_approval", proposed, managed["caller_name"])
         assert response["ok"] is True
         pending = response["approval"]
         assert pending["state"] == "pending" and pending["grant_id"] is None
         assert set(pending) == {"approval_id", "state", "grant_id"}
+        if artifact_contract is not None:
+            self.python("""import json,sys
+from mano_broker.task_factory import control_request
+print(json.dumps(control_request('declare_artifact_contract',json.load(sys.stdin))))
+""", artifact_contract | dict(approval_id=pending["approval_id"]))
         view = self.query("view", pending["approval_id"])["view"]
         assert view["human_uid"] == pwd.getpwnam(self.human).pw_uid
         assert view["task_id"] == proposed["task_id"] and view["args"] == proposed["args"]

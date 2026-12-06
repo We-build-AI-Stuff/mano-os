@@ -116,13 +116,70 @@ def website_api_reported(report):
                                                        'cpu.max': '50000 100000'})
 
 
+def workspace_app_report(browser, patch_digest):
+    actions = browser['website']['actions']
+    trace = browser['browser_trace']
+    return ('Workspace API and website report\n\n'
+               'Built private-browser.html and private-api.py.\n'
+               f"Build {actions['build']['action_id']} passed.\n"
+               f"Unit tests {actions['test']['action_id']} passed.\n"
+               f"API {browser['api']['action_id']} served {browser['api']['route']}.\n"
+               f"Browser HTML SHA-256 {browser['website']['html_sha256']}\n"
+               f"Workspace API SHA-256 {browser['website']['api_sha256']}\n"
+               f"Chromium {browser['action_id']} showed {trace[0]['text']}, "
+               f"then {trace[2]['text']} after selecting {trace[1]['click']}.\n"
+               f"Workspace diff SHA-256 {patch_digest}\n").encode()
+
+
+def matches_file(directory, name, digest, *, limit, prefix=b''):
+    if type(digest) is not str or not re.fullmatch('[a-f0-9]{64}', digest):
+        return False
+    try:
+        with (directory / name).open('rb') as source:
+            data = source.read(limit + 1)
+    except OSError:
+        return False
+    return (0 < len(data) <= limit and data.startswith(prefix)
+            and hashlib.sha256(data).hexdigest() == digest)
+
+
+def workspace_result_reported(directory, publication, window):
+    if not reported(publication, ('native_human_preview_verified',)) or not reported(
+            window, ('human_entry_preserved', 'human_focus_preserved')):
+        return False
+    journal = publication.get('journal')
+    if type(journal) is not dict or not all(
+            type(value) is str and re.fullmatch('[a-f0-9]{32}', value)
+            for value in (publication.get('artifact_id'), publication.get('action_id'),
+                          window.get('prompt_id'), window.get('task_id'))):
+        return False
+    report_digest = publication.get('sha256')
+    return (journal.get('id') == publication['action_id']
+            and journal.get('task_id') == window['task_id'] and journal.get('state') == 'done'
+            and type(journal.get('exit_code')) is int and journal['exit_code'] == 0
+            and type(journal.get('verified')) is int and journal['verified'] == 1
+            and publication.get('path') == 'workspace-app-report.txt'
+            and window.get('artifact_id') == publication['artifact_id']
+            and window.get('preview_sha256') == report_digest
+            and window.get('focus_scope') == 'human Sway window'
+            and type(window.get('focused_prompt_window_id')) is int
+            and window['focused_prompt_window_id'] > 0
+            and matches_file(directory, 'workspace-app-report.txt', report_digest, limit=4096)
+            and matches_file(directory, 'stock-workspace-app.diff',
+                             publication.get('workspace_diff_sha256'), limit=256 * 1024)
+            and matches_file(directory, 'stock-workspace-report-window.png',
+                             window.get('screenshot_sha256'), limit=4 * 1024**2,
+                             prefix=b'\x89PNG\r\n\x1a\n'))
+
+
 def render(directory, revision):
     if not re.fullmatch('[a-f0-9]{40}', revision):
         raise ValueError('Exact Git revision required')
     names = ('architecture-audit.json', 'broker-service.json', 'runtime-package.json',
-             'stock-runtime-reboot.json', 'stock-private-browser.json')
+             'stock-runtime-reboot.json', 'stock-private-browser.json',
+             'stock-workspace-report-window.json')
     reports = {name: load(directory, name) for name in names}
-    architecture, broker, package, reboot, website = [reports[name][0] for name in names]
+    architecture, broker, package, reboot, website, window = [reports[name][0] for name in names]
     terminal = broker.get('terminal_execution') if broker else None
     desktop = terminal.get('private_desktop') if type(terminal) is dict else None
     workflow = (terminal.get('recorded_developer_workflow_witness')
@@ -136,6 +193,14 @@ def render(directory, revision):
         and workflow.get('replay_no_effect') is True
         and type(workflow.get('native_pam_approvals')) is int
         and workflow['native_pam_approvals'] == 4)
+    workspace_api = website_api_reported(website)
+    app_report = None
+    if workspace_api and workspace_result_reported(directory, website.get('verified_result'),
+                                                   window):
+        publication = website['verified_result']
+        expected = workspace_app_report(website, publication['workspace_diff_sha256'])
+        if hashlib.sha256(expected).hexdigest() == publication['sha256']:
+            app_report = expected.decode('utf-8')
     rows = [
         ('Phase 0 architecture', architecture is not None
          and architecture.get('decision') == 'go-for-phase1-development'
@@ -145,8 +210,10 @@ def render(directory, revision):
          'Recorded plans, four native approvals and exact-file snapshot; no live-model claim'),
         ('Website build, test, and private Chromium verification', website_reported(website),
          'Stock Debian with native approvals and a sandboxed browser'),
-        ('Workspace API verified in private Chromium', website_api_reported(website),
+        ('Workspace API verified in private Chromium', workspace_api,
          'Task-local socket, exact action IDs, browser observations and kernel resource limits'),
+        ('Verified app report in the human prompt', app_report is not None,
+         'Stock GTK report preview, source diff, broker verification, and human input canary'),
         ('Private Writer edit and PDF export', reported(desktop, (
             'native_pam_required', 'writer_edit_independently_verified',
             'writer_pdf_independently_verified')),
@@ -177,6 +244,9 @@ def render(directory, revision):
     for label, passed, scope in rows:
         state = 'Reported by fixture' if passed else 'Not established in collected reports'
         lines.append(f'| {label} | {state} | {scope} |')
+    if app_report is not None:
+        lines += ['', '## Verified workspace app report', '']
+        lines.extend('    ' + line for line in app_report.splitlines())
     lines += ['', 'The full v2.1 release, integrated live-model MVP, authenticated coding',
         'delegates, physical 8 GB performance and signed OS installation remain separate',
         'acceptance gates. See `docs/DELIVERY.md` for the original requirements',
