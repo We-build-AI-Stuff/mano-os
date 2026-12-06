@@ -41,7 +41,8 @@ jobs:
           (cd "$media" && sha256sum --strict -c SHA256SUMS)
           xorriso -indev "$iso" -report_el_torito plain -find / -type f -exec lsdl \
             > "$report/iso-layout.txt" 2>&1
-          grep -q '/install\.amd/' "$report/iso-layout.txt"
+          grep -Fq "'/install/vmlinuz'" "$report/iso-layout.txt"
+          grep -Fq "'/install/initrd.gz'" "$report/iso-layout.txt"
           xorriso -osirrox on -indev "$iso" -extract /live/filesystem.squashfs "$RUNNER_TEMP/live.squashfs"
           unsquashfs -cat "$RUNNER_TEMP/live.squashfs" var/lib/dpkg/status > "$report/installed-packages.txt"
           awk 'BEGIN {RS=""; FS="\n"} /^Package: mano-runtime\n/ && /Status: install ok installed/ {found=1} END {exit !found}' \
