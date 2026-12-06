@@ -45,7 +45,8 @@ sed 's/^timeout 0$/timeout 50/' "$isolinux_template" > config/bootloaders/isolin
     cat <<EOF
 
 label mano-recovery-@FLAVOUR@
-    menu label mano-OS recovery console
+    menu immediate
+    menu label mano-OS ^recovery console
     linux @LINUX@
     initrd @INITRD@
     append @APPEND_LIVE@ $recovery_args
