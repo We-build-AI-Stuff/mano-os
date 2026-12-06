@@ -13,10 +13,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
       - name: Prepare the disposable image builder
         run: |
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge $((14 * 1024 * 1024))
-          mkdir -p "$RUNNER_TEMP/mano-media" "$RUNNER_TEMP/mano-image-evidence"
+          mkdir -p "$RUNNER_TEMP/mano-source" "$RUNNER_TEMP/mano-media" "$RUNNER_TEMP/mano-image-evidence"
           bash scripts/install_ci_ubuntu_deps.sh qemu-system-x86 xorriso squashfs-tools
       - name: Build a Debian live and installer ISO
         run: |
@@ -24,8 +26,9 @@ jobs:
           docker pull debian:13
           builder=$(docker image inspect --format '{{.Id}}' debian:13)
           printf '%s\n' "$builder" > "$RUNNER_TEMP/mano-image-evidence/builder-image.txt"
+          git archive "$GITHUB_SHA" | tar -xf - -C "$RUNNER_TEMP/mano-source"
           docker run --rm --privileged --env GITHUB_ACTIONS=true \
-            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/mano-source,target=/source,readonly" \
             --mount "type=bind,source=$RUNNER_TEMP/mano-media,target=/output" \
             "$builder" bash /source/scripts/build_live_image.sh "$GITHUB_SHA" "$(git show -s --format=%ct)" \
             2>&1 | tee "$RUNNER_TEMP/mano-image-evidence/build.log"
