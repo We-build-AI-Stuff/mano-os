@@ -20,7 +20,8 @@ jobs:
         run: |
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge $((14 * 1024 * 1024))
           mkdir -p "$RUNNER_TEMP/mano-source" "$RUNNER_TEMP/mano-media" "$RUNNER_TEMP/mano-image-evidence"
-          bash scripts/install_ci_ubuntu_deps.sh qemu-system-x86 ovmf xorriso squashfs-tools gnupg gpgv cpio
+          bash scripts/install_ci_ubuntu_deps.sh qemu-system-x86 qemu-utils ovmf xorriso squashfs-tools gnupg gpgv cpio
+          command -v qemu-img qemu-system-x86_64 cpio
       - name: Build a Debian live and installer ISO
         run: |
           set -o pipefail
