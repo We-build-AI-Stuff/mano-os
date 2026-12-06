@@ -41,7 +41,7 @@ None alone closes a phase or proves the requested version complete.
 | Verified website report in the native prompt | [PR #178](https://github.com/We-build-AI-Stuff/mano-os/pull/178), [PR #177](https://github.com/We-build-AI-Stuff/mano-os/pull/177), [main Debian run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/47640582522) | The fixed website fixture linked the report to the observed browser result and both HTML and API source digests. The installed GTK window displayed it while preserving the human draft and focus. |
 | Workflow progress in the prompt | [PR #174](https://github.com/We-build-AI-Stuff/mano-os/pull/174), [Debian run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/46813470169) | Recorded workflow shows the approval step, verified result and revocation after native Stop |
 | Offline release verification | [PR #180](https://github.com/We-build-AI-Stuff/mano-os/pull/180), [GnuPG test run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/47640868152) and [main CI](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/47642828283) | The verifier checks the signed checksum manifest against the expected signing key and media bytes. Tests use disposable keys and fixtures. Production-signed media and updates remain open. |
-| Development live and installer ISO | [PR #181](https://github.com/We-build-AI-Stuff/mano-os/pull/181), [BIOS image run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/47644709658) | `live-build` produced a Debian 13 amd64 ISO with `mano-runtime` installed in its live filesystem. A BIOS guest booted it to the Debian console login without a writable disk. CI verified the built ISO and package against an ephemeral signed manifest. |
+| Development live and installer ISO | [PR #181](https://github.com/We-build-AI-Stuff/mano-os/pull/181), [PR #184](https://github.com/We-build-AI-Stuff/mano-os/pull/184), [BIOS and UEFI image run](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/47646435942) | `live-build` produced a Debian 13 amd64 ISO with `mano-runtime` installed in its live filesystem. BIOS and UEFI guests reached the Debian console login without a writable disk. CI verified the built ISO and package against an ephemeral signed manifest. |
 | Package apply | [PR #134](https://github.com/We-build-AI-Stuff/mano-os/pull/134), 191 changed files and 28,977 additions at audit time | Unmerged; source/runtime and publication integrity still incomplete |
 | Latest package lab evidence | [Run 41794862656](https://github.com/We-build-AI-Stuff/mano-os/actions/runs/41794862656), head `9d8c491` | All three CI jobs and 46 external staging checks passed; specific held-file evidence, not phase completion |
 | Unpushed package experiments | Kernel-event collector/parser drafts remain in the original local checkout | Not included in main or the accepted CI head |
@@ -182,16 +182,16 @@ VM resource/negative tests; physical 8 GB acceptance open. [Existing implementat
 
 ### Phase 7 — Bootable mano-OS distribution
 
-Development runtime package and BIOS-booted live ISO. Production signing and installation acceptance remain open. [Existing implementation notes](architecture/0087-prototype-runtime-package.md).
+Development runtime package and live ISO with BIOS and UEFI boot evidence. Secure Boot, production signing, and installation acceptance remain open. [Existing implementation notes](architecture/0087-prototype-runtime-package.md).
 
 | ID | Original build/test requirement | Current evidence or remaining gap |
 | --- | --- | --- |
-| P7-1 | Build custom Debian-based image with `live-build` or `mkosi` (tool decision by experiment). | The [merged image build](https://github.com/We-build-AI-Stuff/mano-os/pull/181) uses `live-build` to produce a development ISO with Debian Installer. BIOS live boot passed; UEFI and fresh installation acceptance remain open. |
+| P7-1 | Build custom Debian-based image with `live-build` or `mkosi` (tool decision by experiment). | The [merged image build](https://github.com/We-build-AI-Stuff/mano-os/pull/181) uses `live-build` to produce a development ISO with Debian Installer. BIOS and UEFI live boot passed. Fresh installation remains open. |
 | P7-2 | Pin build inputs including base repository snapshot; retain security-update mechanism. | The image workflow pins the Debian builder container by digest. A pinned release repository snapshot and the security-update mechanism remain open. |
 | P7-3 | Configure prompt-first boot, login, compositor isolation, services and user onboarding. | Prototype Sway/runtime setup exists; distribution onboarding/boot acceptance incomplete. |
 | P7-4 | Provide AI API configuration, user policy setup, mode selection and hardware diagnostics. | Native provider setup and permission controls exist; complete installer configuration/hardware diagnostics incomplete. |
 | P7-5 | Provide signed packages/image, update/rollback and recovery boot option. | Offline signed-manifest verification is on main. Production signing, update, rollback and recovery boot acceptance remain open. |
-| P7-6 | Fresh install smoke tests in a VM and on one 8 GB physical machine. | The development ISO reached the live login in a diskless BIOS VM. Installation to disk and physical acceptance remain open. |
+| P7-6 | Fresh install smoke tests in a VM and on one 8 GB physical machine. | The development ISO reached the live login in diskless BIOS and UEFI VMs. Installation to disk and physical acceptance remain open. |
 
 ## Original phase exit criteria
 
