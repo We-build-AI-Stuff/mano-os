@@ -61,7 +61,8 @@ def main(argv=None):
         f"Root storage {root['available'] / 1024**3:.2f} of "
         f"{root['total'] / 1024**3:.2f} GiB available"
     )
-    print(f"Firmware {report['firmware']}, graphics render devices {report['graphics_render_nodes']}")
+    print(f"Firmware {report['firmware']}")
+    print(f"Graphics render devices {report['graphics_render_nodes']}")
 
 
 if __name__ == "__main__":

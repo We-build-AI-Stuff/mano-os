@@ -159,7 +159,8 @@ def main():
         assert hardware["architecture"] == "x86_64"
         assert hardware["cpu_threads_available"] > 0
         assert 0 < hardware["memory_kib"]["available"] <= hardware["memory_kib"]["total"]
-        assert 0 < hardware["root_storage_bytes"]["available"] <= hardware["root_storage_bytes"]["total"]
+        root_storage = hardware["root_storage_bytes"]
+        assert 0 < root_storage["available"] <= root_storage["total"]
         sockets = installed_python(
             "import json;from mano_runtime.administration import SOCKETS;print(json.dumps(SOCKETS))"
         )
