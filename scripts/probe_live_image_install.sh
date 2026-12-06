@@ -98,13 +98,17 @@ if [[ -r /dev/kvm && -w /dev/kvm ]]; then
     accel=kvm
     cpu=host
 fi
-printf 'QEMU accelerator: %s\n' "$accel" | tee "$report/install-accelerator.txt"
-guest=(qemu-system-x86_64 -accel "$accel" -cpu "$cpu" -m 3072 -smp 2 -display none -monitor none -nic none -no-reboot
+printf 'Installer QEMU accelerator: %s\n' "$accel" | tee "$report/install-accelerator.txt"
+guest=(qemu-system-x86_64 -m 3072 -smp 2 -display none -monitor none -nic none -no-reboot
     -drive "file=$disk,format=qcow2,if=virtio")
-timeout --kill-after=15s 25m "${guest[@]}" -cdrom "$iso" -kernel "$work/vmlinuz" \
+timeout --kill-after=15s 25m "${guest[@]}" -accel "$accel" -cpu "$cpu" \
+    -cdrom "$iso" -kernel "$work/vmlinuz" \
     -initrd "$work/ci-initrd.gz" -append 'auto=true priority=critical console=ttyS0,115200n8 DEBIAN_FRONTEND=text' \
     -serial "file:$report/installer-serial.log"
 # Boot the installed disk without an ISO or a host-provided kernel or initrd.
-timeout --kill-after=15s 6m "${guest[@]}" -boot order=c -serial "file:$report/installed-serial.log"
+# The short boot does not depend on KVM access after the installer exits.
+printf 'Installed disk QEMU accelerator: tcg\n' | tee -a "$report/install-accelerator.txt"
+timeout --kill-after=15s 6m "${guest[@]}" -accel tcg -cpu qemu64 \
+    -boot order=c -serial "file:$report/installed-serial.log"
 grep -aoE 'MANO_FRESH_INSTALL_OK root=/dev/vda[0-9]+ package=[^[:space:]]+ runtime=disabled' \
     "$report/installed-serial.log" > "$report/fresh-install-result.txt"
