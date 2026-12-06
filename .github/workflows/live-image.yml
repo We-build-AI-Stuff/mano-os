@@ -19,7 +19,7 @@ jobs:
         run: |
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge $((14 * 1024 * 1024))
           mkdir -p "$RUNNER_TEMP/mano-source" "$RUNNER_TEMP/mano-media" "$RUNNER_TEMP/mano-image-evidence"
-          bash scripts/install_ci_ubuntu_deps.sh qemu-system-x86 xorriso squashfs-tools gnupg gpgv
+          bash scripts/install_ci_ubuntu_deps.sh qemu-system-x86 ovmf xorriso squashfs-tools gnupg gpgv
       - name: Build a Debian live and installer ISO
         run: |
           set -o pipefail
@@ -47,23 +47,37 @@ jobs:
           grep -Fq "'/install/initrd.gz'" "$report/iso-layout.txt"
           xorriso -osirrox on -indev "$iso" -extract /isolinux/isolinux.cfg "$report/isolinux.cfg"
           grep -x 'timeout 50' "$report/isolinux.cfg"
+          xorriso -osirrox on -indev "$iso" -extract /boot/grub/config.cfg "$report/grub-config.cfg"
+          grep -x 'set timeout=5' "$report/grub-config.cfg"
           xorriso -osirrox on -indev "$iso" -extract /live/filesystem.squashfs "$RUNNER_TEMP/live.squashfs"
           unsquashfs -cat "$RUNNER_TEMP/live.squashfs" var/lib/dpkg/status > "$report/installed-packages.txt"
           awk 'BEGIN {RS=""; FS="\n"} /^Package: mano-runtime\n/ && /Status: install ok installed/ {found=1} END {exit !found}' \
             "$report/installed-packages.txt"
-          qemu-system-x86_64 -m 3072 -smp 2 -display none -monitor none -nic none -no-reboot \
-            -boot order=d -cdrom "$iso" -serial "file:$report/serial.log" &
-          guest=$!
-          trap 'kill "$guest" 2>/dev/null || true; wait "$guest" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 120); do
-            if [[ -f "$report/serial.log" ]] && grep -aq 'mano login:' "$report/serial.log"; then
-              printf 'BIOS boot reached the Debian live login on ttyS0.\n' > "$report/boot-result.txt"
-              exit 0
-            fi
-            kill -0 "$guest"
-            sleep 2
-          done
-          exit 1
+          boot_iso() (
+            mode=$1
+            serial=$2
+            shift 2
+            qemu-system-x86_64 -m 3072 -smp 2 -display none -monitor none -nic none -no-reboot \
+              -boot order=d -cdrom "$iso" -serial "file:$serial" "$@" &
+            guest=$!
+            trap 'kill "$guest" 2>/dev/null || true; wait "$guest" 2>/dev/null || true' EXIT
+            for attempt in $(seq 1 120); do
+              if [[ -f "$serial" ]] && grep -aq 'mano login:' "$serial"; then
+                printf '%s boot reached the Debian live login on ttyS0.\n' "$mode" >> "$report/boot-result.txt"
+                return 0
+              fi
+              kill -0 "$guest"
+              sleep 2
+            done
+            printf '%s boot did not reach the serial login before the deadline.\n' "$mode" >&2
+            return 1
+          )
+          boot_iso BIOS "$report/serial.log"
+          vars="$RUNNER_TEMP/OVMF_VARS_4M.fd"
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd "$vars"
+          boot_iso UEFI "$report/uefi-serial.log" -machine q35 \
+            -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+            -drive "if=pflash,format=raw,unit=1,file=$vars"
       - name: Verify real media with an ephemeral test signature
         run: |
           set -euo pipefail
