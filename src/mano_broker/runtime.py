@@ -64,6 +64,7 @@ class Runtime:
     def sync_stop(self):
         if self.stop_reader is None:
             return
+        confirmed = False
         try:
             observed = self.stop_reader()
             if isinstance(observed, Snapshot):
@@ -87,6 +88,7 @@ class Runtime:
                                 (observed.generation,)
                             )
                     stopped = observed.latched
+                    confirmed = observed.latched
             else:
                 stopped = observed  # Explicit trusted test adapter; no public caller supplies it.
             if type(stopped) is not bool:
@@ -94,7 +96,7 @@ class Runtime:
         except (OSError, ValueError):
             stopped = True  # Missing/corrupt authority cannot enable execution.
         if stopped and not self.state.meta("latched"):
-            self.state.emergency_stop()
+            self.state.emergency_stop(confirmed=confirmed)
 
     def live_task(self, body, peer):
         if not isinstance(body, dict):

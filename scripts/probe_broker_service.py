@@ -1008,6 +1008,13 @@ print(json.dumps(dict(default_handler_native_ack=True,task_id=None)))
                    capture_output=True, text=True, timeout=5, check=True)
     assert repeated_cycle[0] != original_cycle[0]
     assert repeated_cycle[1:] == ("waiting", "awaiting_model_grant")
+    controller_query = dict(mode="task_status", id=service_prompt)
+    controller_snapshot = human(controller_query)["snapshot"]
+    assert controller_snapshot["controller"] == "awaiting_model_grant"
+    assert controller_snapshot["prompt"]["task_id"] == original_task
+    assert "synthetic-snapshot" not in json.dumps(controller_snapshot)
+    assert repeated_cycle[0] not in json.dumps(controller_snapshot)
+    assert human(controller_query, actor=identity.name) == {"ok": False}
     with contextlib.closing(sqlite3.connect(
             f"file:{STATE / 'state.sqlite3'}?mode=ro", uri=True)) as database:
         assert database.execute("SELECT task_id FROM human_prompts WHERE id=?",
@@ -1331,6 +1338,7 @@ finally:client.close()
         installed_broker_planner_core_entrypoint=True,
         installed_durable_controller_cycle=True,
         installed_recurring_controller_service=True,
+        native_human_controller_progress=controller_snapshot["controller"],
         controller_root_policy_and_network_kernel_denials=True,
         controller_provider_key_source_hidden=True,
         installed_egress_disabled_policy_denied=True,
