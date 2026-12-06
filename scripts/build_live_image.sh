@@ -30,7 +30,11 @@ lb config --ignore-system-defaults --mode debian --distribution trixie --archite
     --binary-image iso-hybrid --bootloaders 'syslinux grub-efi' --debian-installer live \
     --debian-installer-gui false --iso-volume 'mano-OS development' \
     --bootappend-live 'boot=live components hostname=mano console=tty0 console=ttyS0,115200n8'
-mkdir -p config/packages.chroot
+mkdir -p config/packages.chroot config/bootloaders/isolinux
+# The Debian BIOS menu waits for input by default. Boot its live entry after five seconds.
+isolinux_template=/usr/share/live/build/bootloaders/isolinux/isolinux.cfg
+grep -qx 'timeout 0' "$isolinux_template"
+sed 's/^timeout 0$/timeout 50/' "$isolinux_template" > config/bootloaders/isolinux/isolinux.cfg
 cp /output/mano-runtime_*_amd64.deb config/packages.chroot/
 lb build
 test -s live-image-amd64.hybrid.iso
