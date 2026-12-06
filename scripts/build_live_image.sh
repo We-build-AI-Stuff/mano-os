@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Build only inside the disposable Debian 13 amd64 CI container.
+set -euo pipefail
+source /etc/os-release
+if [[ ${GITHUB_ACTIONS:-} != true || $ID != debian || $VERSION_ID != 13 ||
+      $(dpkg --print-architecture) != amd64 || ! ${1:-} =~ ^[0-9a-f]{40}$ ||
+      ! ${2:-} =~ ^[0-9]+$ ]]; then
+    echo "Expected a Debian 13 CI container, source revision and source epoch" >&2
+    exit 1
+fi
+export DEBIAN_FRONTEND=noninteractive
+apt-get -o Acquire::Retries=3 update
+apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+    live-build debootstrap xorriso squashfs-tools isolinux syslinux-common dosfstools \
+    grub-pc-bin grub-efi-amd64-bin mtools ca-certificates python3-venv \
+    gcc libc6-dev libpam0g-dev libjson-c-dev libsystemd-dev libseccomp-dev pkg-config
+
+build_dir=$(mktemp -d)
+cd "$build_dir"
+python3 -m venv build-python
+build-python/bin/pip download --only-binary=:all: --require-hashes \
+    -r /source/packaging/runtime/requirements.lock -d wheels
+build-python/bin/python /source/scripts/build_runtime_deb.py --wheelhouse wheels \
+    --output /output --revision "$1" --source-date-epoch "$2"
+dpkg-query -W live-build debootstrap xorriso squashfs-tools > /output/build-tools.tsv
+
+mkdir image
+cd image
+lb config --ignore-system-defaults --mode debian --distribution trixie --architecture amd64 \
+    --binary-image iso-hybrid --bootloaders 'syslinux grub-efi' --debian-installer live \
+    --debian-installer-gui false --iso-volume 'mano-OS development' \
+    --bootappend-live 'boot=live components hostname=mano console=tty0 console=ttyS0,115200n8'
+mkdir -p config/packages.chroot config/bootloaders/isolinux
+# The Debian BIOS menu waits for input by default. Boot its live entry after five seconds.
+isolinux_template=/usr/share/live/build/bootloaders/isolinux/isolinux.cfg
+grep -qx 'timeout 0' "$isolinux_template"
+sed 's/^timeout 0$/timeout 50/' "$isolinux_template" > config/bootloaders/isolinux/isolinux.cfg
+cp /output/mano-runtime_*_amd64.deb config/packages.chroot/
+lb build
+test -s live-image-amd64.hybrid.iso
+mv live-image-amd64.hybrid.iso /output/mano-os-development_amd64.iso
+cd /output
+sha256sum mano-runtime_*_amd64.deb mano-os-development_amd64.iso > SHA256SUMS
