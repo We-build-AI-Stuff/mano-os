@@ -86,7 +86,7 @@ jobs:
           boot_iso UEFI "$report/uefi-serial.log" -machine q35 \
             -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
             -drive "if=pflash,format=raw,unit=1,file=$vars"
-      - name: Boot the recovery entry from the BIOS menu
+      - name: Boot the recovery entry under BIOS and UEFI
         run: |
           python3 scripts/probe_image_recovery.py "$RUNNER_TEMP/mano-media/mano-os-development_amd64.iso" \
             "$RUNNER_TEMP/mano-image-evidence"

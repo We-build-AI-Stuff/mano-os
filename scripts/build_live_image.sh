@@ -56,7 +56,7 @@ EOF
     cat /usr/share/live/build/bootloaders/grub-pc/grub.cfg
     cat <<EOF
 
-menuentry 'mano-OS recovery console' {
+menuentry 'mano-OS recovery console' --hotkey=r {
     linux @KERNEL_LIVE@ @APPEND_LIVE@ $recovery_args
     initrd @INITRD_LIVE@
 }

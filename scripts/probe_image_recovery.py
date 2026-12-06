@@ -1,8 +1,9 @@
-"""Boot the actual development ISO through its BIOS recovery menu entry."""
+"""Boot the actual development ISO through its BIOS and UEFI recovery menus."""
 
 import argparse
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -16,6 +17,7 @@ RECOVERY_ARGUMENTS = {
     "systemd.unit=multi-user.target",
     "systemd.mask=mano-runtime.target",
 }
+OVMF = Path("/usr/share/OVMF")
 
 
 def serial_text(path):
@@ -37,8 +39,8 @@ def qmp(stream, execute, arguments=None):
     raise RuntimeError("QEMU closed the monitor connection")
 
 
-def select_recovery(guest, monitor, serial):
-    deadline = time.monotonic() + 15
+def select_recovery(guest, monitor, serial, menu_wait):
+    deadline = time.monotonic() + menu_wait
     with socket.socket(socket.AF_UNIX) as connection:
         connection.settimeout(2)
         while not monitor.exists():
@@ -57,7 +59,7 @@ def select_recovery(guest, monitor, serial):
                 time.sleep(0.35)
 
 
-def verify_recovery(guest, serial):
+def verify_recovery(guest, serial, firmware):
     deadline = time.monotonic() + 240
     while time.monotonic() < deadline and guest.poll() is None:
         output = serial_text(serial)
@@ -66,16 +68,40 @@ def verify_recovery(guest, serial):
             if "Kernel command line:" in line:
                 args = line.split("Kernel command line:", 1)[1].split()
                 if not RECOVERY_ARGUMENTS.issubset(args):
-                    raise RuntimeError("The BIOS menu booted without the recovery arguments")
+                    raise RuntimeError(f"The {firmware} menu booted without the recovery arguments")
                 reached_text_target = any(
                     "Reached target" in message and "multi-user.target" in message
                     for message in lines
                 )
                 if reached_text_target and "mano login:" in output:
+                    if firmware == "UEFI" and "efi: EFI v" not in output:
+                        raise RuntimeError("The recovery guest did not report UEFI firmware")
                     return
                 break
         time.sleep(1)
     raise RuntimeError("Recovery did not reach the text login before the deadline")
+
+
+def boot_recovery(iso, report, scratch, firmware, firmware_args, menu_wait):
+    name = f"recovery-{firmware.lower()}"
+    serial = report / f"{name}-serial.log"
+    monitor = scratch / f"{firmware.lower()}.qmp"
+    argv = [
+        "qemu-system-x86_64", "-m", "3072", "-smp", "2", "-display", "none",
+        "-nic", "none", "-no-reboot", "-boot", "order=d", "-cdrom", str(iso),
+        "-qmp", f"unix:{monitor},server=on,wait=off", "-serial", f"file:{serial}",
+        *firmware_args,
+    ]
+    with (report / f"{name}-qemu.log").open("wb") as log:
+        with subprocess.Popen(argv, stdout=log, stderr=log) as guest:
+            try:
+                select_recovery(guest, monitor, serial, menu_wait)
+                verify_recovery(guest, serial, firmware)
+            finally:
+                if guest.poll() is None:
+                    guest.kill()
+    with (report / "recovery-boot-result.txt").open("a", encoding="ascii") as result:
+        result.write(f"The {firmware} recovery menu entry booted to the live text login.\n")
 
 
 def main():
@@ -85,25 +111,18 @@ def main():
     args = parser.parse_args()
     if sys.platform != "linux" or os.environ.get("GITHUB_ACTIONS") != "true":
         parser.error("the recovery probe requires a disposable Linux CI runner")
-    serial = args.report / "recovery-serial.log"
-    with tempfile.TemporaryDirectory(prefix="mr-", dir=os.environ["RUNNER_TEMP"]) as scratch:
-        monitor = Path(scratch) / "qmp"
-        argv = [
-            "qemu-system-x86_64", "-m", "3072", "-smp", "2", "-display", "none",
-            "-nic", "none", "-no-reboot", "-boot", "order=d", "-cdrom", str(args.iso),
-            "-qmp", f"unix:{monitor},server=on,wait=off", "-serial", f"file:{serial}",
-        ]
-        with (args.report / "recovery-qemu.log").open("wb") as log:
-            with subprocess.Popen(argv, stdout=log, stderr=log) as guest:
-                try:
-                    select_recovery(guest, monitor, serial)
-                    verify_recovery(guest, serial)
-                finally:
-                    if guest.poll() is None:
-                        guest.kill()
-    (args.report / "recovery-boot-result.txt").write_text(
-        "The BIOS recovery menu entry booted to the live text login.\n"
-    )
+    (args.report / "recovery-boot-result.txt").write_text("", encoding="ascii")
+    with tempfile.TemporaryDirectory(prefix="mr-", dir=os.environ["RUNNER_TEMP"]) as directory:
+        scratch = Path(directory)
+        boot_recovery(args.iso, args.report, scratch, "BIOS", (), 15)
+        variables = scratch / "OVMF_VARS_4M.fd"
+        shutil.copyfile(OVMF / variables.name, variables)
+        firmware = (
+            "-machine", "q35",
+            "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={OVMF / 'OVMF_CODE_4M.fd'}",
+            "-drive", f"if=pflash,format=raw,unit=1,file={variables}",
+        )
+        boot_recovery(args.iso, args.report, scratch, "UEFI", firmware, 45)
 
 
 if __name__ == "__main__":
