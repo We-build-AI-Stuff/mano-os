@@ -49,6 +49,13 @@ jobs:
           grep -x 'timeout 50' "$report/isolinux.cfg"
           xorriso -osirrox on -indev "$iso" -extract /boot/grub/config.cfg "$report/grub-config.cfg"
           grep -x 'set timeout=5' "$report/grub-config.cfg"
+          xorriso -osirrox on -indev "$iso" -extract /isolinux/live.cfg "$report/isolinux-live.cfg" \
+            -extract /boot/grub/grub.cfg "$report/grub.cfg"
+          for config in "$report/isolinux-live.cfg" "$report/grub.cfg"; do
+            grep -F -A3 'mano-OS recovery console' "$config" \
+              | grep -F 'boot=live' \
+              | grep -F 'nopersistence systemd.unit=multi-user.target systemd.mask=mano-runtime.target'
+          done
           xorriso -osirrox on -indev "$iso" -extract /live/filesystem.squashfs "$RUNNER_TEMP/live.squashfs"
           unsquashfs -cat "$RUNNER_TEMP/live.squashfs" var/lib/dpkg/status > "$report/installed-packages.txt"
           awk 'BEGIN {RS=""; FS="\n"} /^Package: mano-runtime\n/ && /Status: install ok installed/ {found=1} END {exit !found}' \
