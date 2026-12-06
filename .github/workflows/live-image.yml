@@ -1,0 +1,103 @@
+name: Debian installation image
+on:
+  pull_request:
+    paths:
+      - .github/workflows/live-image.yml
+      - scripts/build_live_image.sh
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare the disposable image builder
+        run: |
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge $((14 * 1024 * 1024))
+          mkdir -p "$RUNNER_TEMP/mano-source" "$RUNNER_TEMP/mano-media" "$RUNNER_TEMP/mano-image-evidence"
+          bash scripts/install_ci_ubuntu_deps.sh qemu-system-x86 xorriso squashfs-tools gnupg gpgv
+      - name: Build a Debian live and installer ISO
+        run: |
+          set -o pipefail
+          image=debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+          docker pull --platform linux/amd64 "$image"
+          builder=$(docker image inspect --format '{{.Id}}' "$image")
+          printf '%s\n%s\n' "$image" "$builder" > "$RUNNER_TEMP/mano-image-evidence/builder-image.txt"
+          git archive "$GITHUB_SHA" | tar -xf - -C "$RUNNER_TEMP/mano-source"
+          docker run --rm --privileged --env GITHUB_ACTIONS=true \
+            --mount "type=bind,source=$RUNNER_TEMP/mano-source,target=/source,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/mano-media,target=/output" \
+            "$builder" bash /source/scripts/build_live_image.sh "$GITHUB_SHA" "$(git show -s --format=%ct)" \
+            2>&1 | tee "$RUNNER_TEMP/mano-image-evidence/build.log"
+      - name: Inspect and boot the ISO without a writable disk
+        run: |
+          set -euo pipefail
+          media="$RUNNER_TEMP/mano-media"
+          report="$RUNNER_TEMP/mano-image-evidence"
+          iso="$media/mano-os-development_amd64.iso"
+          (cd "$media" && sha256sum --strict -c SHA256SUMS)
+          cp "$media/SHA256SUMS" "$report/verified-media-sha256.txt"
+          xorriso -indev "$iso" -report_el_torito plain -find / -type f -exec lsdl \
+            > "$report/iso-layout.txt" 2>&1
+          grep -Fq "'/install/vmlinuz'" "$report/iso-layout.txt"
+          grep -Fq "'/install/initrd.gz'" "$report/iso-layout.txt"
+          xorriso -osirrox on -indev "$iso" -extract /isolinux/isolinux.cfg "$report/isolinux.cfg"
+          grep -x 'timeout 50' "$report/isolinux.cfg"
+          xorriso -osirrox on -indev "$iso" -extract /live/filesystem.squashfs "$RUNNER_TEMP/live.squashfs"
+          unsquashfs -cat "$RUNNER_TEMP/live.squashfs" var/lib/dpkg/status > "$report/installed-packages.txt"
+          awk 'BEGIN {RS=""; FS="\n"} /^Package: mano-runtime\n/ && /Status: install ok installed/ {found=1} END {exit !found}' \
+            "$report/installed-packages.txt"
+          qemu-system-x86_64 -m 3072 -smp 2 -display none -monitor none -nic none -no-reboot \
+            -boot order=d -cdrom "$iso" -serial "file:$report/serial.log" &
+          guest=$!
+          trap 'kill "$guest" 2>/dev/null || true; wait "$guest" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 120); do
+            if [[ -f "$report/serial.log" ]] && grep -aq 'mano login:' "$report/serial.log"; then
+              printf 'BIOS boot reached the Debian live login on ttyS0.\n' > "$report/boot-result.txt"
+              exit 0
+            fi
+            kill -0 "$guest"
+            sleep 2
+          done
+          exit 1
+      - name: Verify real media with an ephemeral test signature
+        run: |
+          set -euo pipefail
+          media="$RUNNER_TEMP/mano-media"
+          proof="$RUNNER_TEMP/mano-image-evidence"
+          keys=$(mktemp -d)
+          trap 'gpgconf --homedir "$keys" --kill gpg-agent; rm -r -- "$keys"' EXIT
+          gpg=(gpg --batch --homedir "$keys")
+          "${gpg[@]}" --pinentry-mode loopback --passphrase '' --quick-generate-key \
+            'mano-OS disposable CI image test' ed25519 sign 1d
+          signer=$("${gpg[@]}" --with-colons --list-keys | awk -F: '$1 == "fpr" {print $10}')
+          "${gpg[@]}" --export "$signer" > "$keys/public.gpg"
+          "${gpg[@]}" --pinentry-mode loopback --passphrase '' --digest-algo SHA256 \
+            --local-user "$signer" --output "$keys/SHA256SUMS.sig" \
+            --detach-sign "$media/SHA256SUMS"
+          packages=("$media"/mano-runtime_*_amd64.deb)
+          test "${#packages[@]}" -eq 1
+          python3 scripts/verify_release_media.py --manifest "$media/SHA256SUMS" \
+            --signature "$keys/SHA256SUMS.sig" --keyring "$keys/public.gpg" \
+            --fingerprint "$signer" --package "${packages[0]}" \
+            --image "$media/mano-os-development_amd64.iso" \
+            | tee "$proof/ephemeral-signature-verification.txt"
+      - name: Upload installation media candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mano-development-media-${{ github.sha }}
+          path: ${{ runner.temp }}/mano-media/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload image build and boot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mano-image-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/mano-image-evidence/
+          retention-days: 7
