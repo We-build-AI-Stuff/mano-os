@@ -490,7 +490,7 @@ class State:
             )
             self.event(action_id, "verified", {"artifacts": checked_artifacts})
 
-    def emergency_stop(self):
+    def emergency_stop(self, *, confirmed=True):
         with self.transaction():
             self.db.execute("UPDATE meta SET value=value+1 WHERE key='epoch'")
             self.db.execute("UPDATE meta SET value=1 WHERE key='latched'")
@@ -499,8 +499,9 @@ class State:
             self.db.execute("UPDATE actions SET state='failed' WHERE state='intent'")
             self.db.execute("UPDATE human_prompts SET state='unknown_task_creation' "
                             "WHERE state='creating_task'")
-            self.db.execute("UPDATE core_cycles SET state='unknown',status='controller_uncertain' "
-                            "WHERE state IN ('running','waiting')")
+            status = 'stopped' if confirmed else 'controller_uncertain'
+            self.db.execute("UPDATE core_cycles SET state='unknown',status=? "
+                            "WHERE state IN ('running','waiting')", (status,))
             self.event(None, "emergency-stop", {"epoch": self.meta("epoch")})
 
     def recover(self):
