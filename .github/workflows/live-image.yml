@@ -6,6 +6,7 @@ on:
       - scripts/build_live_image.sh
       - packaging/image/**
       - scripts/probe_live_image_install.sh
+      - scripts/probe_image_login.py
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +22,7 @@ jobs:
         run: |
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge $((14 * 1024 * 1024))
           mkdir -p "$RUNNER_TEMP/mano-source" "$RUNNER_TEMP/mano-media" "$RUNNER_TEMP/mano-image-evidence"
-          bash scripts/install_ci_ubuntu_deps.sh qemu-system-x86 qemu-utils ovmf xorriso squashfs-tools gnupg gpgv cpio acl
+          bash scripts/install_ci_ubuntu_deps.sh qemu-system-x86 qemu-utils ovmf xorriso squashfs-tools gnupg gpgv cpio acl openssl
           command -v qemu-img qemu-system-x86_64 cpio
           if [[ -e /dev/kvm ]]; then
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
@@ -118,7 +119,7 @@ jobs:
       - name: Install the ISO to a fresh disk and boot it
         run: |
           bash scripts/probe_live_image_install.sh "$RUNNER_TEMP/mano-media/mano-os-development_amd64.iso" \
-            "$RUNNER_TEMP/mano-image-evidence" --verify-greeter
+            "$RUNNER_TEMP/mano-image-evidence" --verify-login
       - name: Upload installation media candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
