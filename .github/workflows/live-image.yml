@@ -49,6 +49,7 @@ jobs:
           iso="$media/mano-os-development_amd64.iso"
           (cd "$media" && sha256sum --strict -c SHA256SUMS)
           cp "$media/SHA256SUMS" "$report/verified-media-sha256.txt"
+          cp "$media/build-repositories.txt" "$report/build-repositories.txt"
           xorriso -indev "$iso" -report_el_torito plain -find / -type f -exec lsdl \
             > "$report/iso-layout.txt" 2>&1
           grep -Fq "'/install/vmlinuz'" "$report/iso-layout.txt"
@@ -66,6 +67,13 @@ jobs:
           done
           xorriso -osirrox on -indev "$iso" -extract /live/filesystem.squashfs "$RUNNER_TEMP/live.squashfs"
           unsquashfs -cat "$RUNNER_TEMP/live.squashfs" var/lib/dpkg/status > "$report/installed-packages.txt"
+          unsquashfs -cat "$RUNNER_TEMP/live.squashfs" etc/apt/sources.list > "$report/image-apt-sources.list"
+          grep -Eq '^deb[[:space:]]+https://deb\.debian\.org/debian-security/?[[:space:]]+trixie-security[[:space:]]' \
+            "$report/image-apt-sources.list"
+          if grep -Fq 'snapshot.debian.org' "$report/image-apt-sources.list"; then
+            echo 'The installed image must use the current Debian update repositories' >&2
+            exit 1
+          fi
           awk 'BEGIN {RS=""; FS="\n"} /^Package: mano-runtime\n/ && /Status: install ok installed/ {found=1} END {exit !found}' \
             "$report/installed-packages.txt"
           awk 'BEGIN {RS=""; FS="\n"} /^Package: greetd\n/ && /Status: install ok installed/ {found=1} END {exit !found}' \
