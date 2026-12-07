@@ -26,9 +26,19 @@ dpkg-query -W live-build debootstrap xorriso squashfs-tools > /output/build-tool
 
 mkdir image
 cd image
+# Pin the build archive independently of the update repositories inside the image.
+snapshot=20261206T000000Z
+debian_snapshot="https://snapshot.debian.org/archive/debian/$snapshot"
+security_snapshot="https://snapshot.debian.org/archive/debian-security/$snapshot"
+printf '%s\n' "$debian_snapshot" "$security_snapshot" > /output/build-repositories.txt
 lb config --ignore-system-defaults --mode debian --distribution trixie --architecture amd64 \
     --binary-image iso-hybrid --bootloaders 'syslinux grub-efi' --debian-installer live \
     --debian-installer-gui false --iso-volume 'mano-OS development' \
+    --mirror-bootstrap "$debian_snapshot" --mirror-chroot "$debian_snapshot" \
+    --mirror-chroot-security "$security_snapshot" --mirror-debian-installer "$debian_snapshot" \
+    --mirror-binary https://deb.debian.org/debian --mirror-binary-security https://deb.debian.org/debian-security \
+    --debootstrap-options '--include=ca-certificates' \
+    --apt-options '--yes -o Acquire::Check-Valid-Until=false' \
     --bootappend-live 'boot=live components hostname=mano console=tty0 console=ttyS0,115200n8'
 mkdir -p config/packages.chroot config/bootloaders/{isolinux,grub-pc}
 recovery_args='nopersistence systemd.unit=multi-user.target systemd.mask=mano-runtime.target'
