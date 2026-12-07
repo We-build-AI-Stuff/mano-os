@@ -21,7 +21,15 @@ OVMF = Path("/usr/share/OVMF")
 
 
 def serial_text(path):
-    return path.read_text(errors="replace") if path.exists() else ""
+    return path.read_bytes().decode("utf-8", errors="replace") if path.exists() else ""
+
+
+def kernel_arguments(output):
+    prefix = "Kernel command line:"
+    for line in output.split("\n")[:-1]:
+        if prefix in line:
+            return line.split(prefix, 1)[1].split()
+    return None
 
 
 def qmp(stream, execute, arguments=None):
@@ -53,7 +61,7 @@ def select_recovery(guest, monitor, serial, menu_wait):
                 raise RuntimeError("QEMU did not send a monitor greeting")
             qmp(stream, "qmp_capabilities")
             while time.monotonic() < deadline and guest.poll() is None:
-                if "Kernel command line:" in serial_text(serial):
+                if kernel_arguments(serial_text(serial)) is not None:
                     return
                 qmp(stream, "human-monitor-command", {"command-line": "sendkey r"})
                 time.sleep(0.35)
@@ -63,21 +71,18 @@ def verify_recovery(guest, serial, firmware):
     deadline = time.monotonic() + 240
     while time.monotonic() < deadline and guest.poll() is None:
         output = serial_text(serial)
-        lines = output.splitlines()
-        for line in lines:
-            if "Kernel command line:" in line:
-                args = line.split("Kernel command line:", 1)[1].split()
-                if not RECOVERY_ARGUMENTS.issubset(args):
-                    raise RuntimeError(f"The {firmware} menu booted without the recovery arguments")
-                reached_text_target = any(
-                    "Reached target" in message and "multi-user.target" in message
-                    for message in lines
-                )
-                if reached_text_target and "mano login:" in output:
-                    if firmware == "UEFI" and "efi: EFI v" not in output:
-                        raise RuntimeError("The recovery guest did not report UEFI firmware")
-                    return
-                break
+        args = kernel_arguments(output)
+        if args is not None:
+            if not RECOVERY_ARGUMENTS.issubset(args):
+                raise RuntimeError(f"The {firmware} menu booted without the recovery arguments")
+            reached_text_target = any(
+                "Reached target" in message and "multi-user.target" in message
+                for message in output.splitlines()
+            )
+            if reached_text_target and "mano login:" in output:
+                if firmware == "UEFI" and "efi: EFI v" not in output:
+                    raise RuntimeError("The recovery guest did not report UEFI firmware")
+                return
         time.sleep(1)
     raise RuntimeError("Recovery did not reach the text login before the deadline")
 
