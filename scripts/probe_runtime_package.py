@@ -381,6 +381,11 @@ print(json.dumps(control_request('prompt_context',dict(prompt_id=json.load(sys.s
             ["systemctl", "is-active", "--quiet", "mano-runtime.target"], check=False, timeout=5,
         ).returncode != 0
         verify_payload()
+        signed_upgrade.update(
+            payload_verified=True,
+            settings_and_workspace_preserved=True,
+            runtime_stopped_with_stop_latched=True,
+        )
         command("dpkg", "--remove", "mano-runtime")
         installed = False
         assert not CODE.exists() and not Path("/usr/libexec/mano-stop").exists()
