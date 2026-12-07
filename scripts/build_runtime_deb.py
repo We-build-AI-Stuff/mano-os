@@ -25,7 +25,7 @@ def run(*argv, **kwargs):
     return subprocess.check_output(argv, text=True, **kwargs).strip()
 
 
-def build(wheelhouse, output, *, revision=None, epoch=None):
+def build(wheelhouse, output, *, revision=None, epoch=None, version=VERSION):
     release = platform.freedesktop_os_release() if sys.platform == "linux" else {}
     if (
         release.get("ID") != "debian"
@@ -38,6 +38,9 @@ def build(wheelhouse, output, *, revision=None, epoch=None):
         raise ValueError("Build in Debian13 amd64 with Python3.13")
     if not wheelhouse.is_dir():
         raise ValueError("Provide an existing hash-locked binary wheelhouse")
+    if not re.fullmatch(r"[0-9][0-9A-Za-z.+~-]{0,79}", version):
+        raise ValueError("Invalid runtime package version")
+    run("dpkg", "--validate-version", version)
     if (revision is None) != (epoch is None):
         raise ValueError("Provide both source revision and epoch, or neither")
     if revision is None:
@@ -199,7 +202,7 @@ def build(wheelhouse, output, *, revision=None, epoch=None):
         info.write_text(
             json.dumps(
                 dict(
-                    version=VERSION,
+                    version=version,
                     revision=revision,
                     source_date_epoch=epoch,
                     python=sys.version,
@@ -233,7 +236,7 @@ def build(wheelhouse, output, *, revision=None, epoch=None):
         control = stage / "DEBIAN"
         control.mkdir()
         (control / "control").write_text(
-            "Package: mano-runtime\nVersion: " + VERSION + "\nArchitecture: amd64\n"
+            "Package: mano-runtime\nVersion: " + version + "\nArchitecture: amd64\n"
             "Maintainer: mano-OS project <noreply@mano.invalid>\n"
             "Section: utils\nPriority: optional\n"
             "Depends: python3 (>= 3.13), python3 (<< 3.14), python3-gi, "
@@ -260,7 +263,7 @@ def build(wheelhouse, output, *, revision=None, epoch=None):
         for path in stage.rglob("*"):
             os.utime(path, (epoch, epoch), follow_symlinks=False)
         os.utime(stage, (epoch, epoch))
-        destination = output / ("mano-runtime_" + VERSION + "_amd64.deb")
+        destination = output / ("mano-runtime_" + version + "_amd64.deb")
         run(
             "dpkg-deb",
             "--root-owner-group",
@@ -280,9 +283,11 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--revision")
     parser.add_argument("--source-date-epoch", type=int)
+    parser.add_argument("--package-version", default=VERSION)
     args = parser.parse_args()
     package = build(
-        args.wheelhouse, args.output, revision=args.revision, epoch=args.source_date_epoch
+        args.wheelhouse, args.output, revision=args.revision, epoch=args.source_date_epoch,
+        version=args.package_version,
     )
     print(
         json.dumps(
