@@ -62,9 +62,14 @@ print(json.dumps(result))
     )
 
 
-def verify_payload():
+def verify_payload(*, preserved_configs=None):
     manifest = json.loads(Path("/usr/share/doc/mano-runtime/payload-sha256.json").read_text())
-    for name, digest in manifest.items():
+    config_digests = {
+        f"etc/mano/{name}.json": hashlib.sha256(data).hexdigest()
+        for name, data in (preserved_configs or {}).items()
+    }
+    assert config_digests.keys() <= manifest.keys()
+    for name, digest in (manifest | config_digests).items():
         path = Path("/") / name
         assert path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest, name
         info = path.stat()
@@ -380,7 +385,7 @@ print(json.dumps(control_request('prompt_context',dict(prompt_id=json.load(sys.s
         assert subprocess.run(
             ["systemctl", "is-active", "--quiet", "mano-runtime.target"], check=False, timeout=5,
         ).returncode != 0
-        verify_payload()
+        verify_payload(preserved_configs=before_configs)
         signed_upgrade.update(
             payload_verified=True,
             settings_and_workspace_preserved=True,
