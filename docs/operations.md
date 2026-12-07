@@ -154,6 +154,14 @@ it does not itself provision a task or approve execution. Root task provisioning
 and trusted human PAM review remain required. The accepted package witness uses an
 explicit deterministic mock plan; it is not live AI/provider execution.
 
+The Root command `mano-provider-setup` installs a first provider credential
+from the trusted Linux terminal. Start the runtime explicitly, use independent
+Stop from the enrolled human session, then run the command from the Root console
+once Stop has drained the core cgroup. Enter the key at both hidden prompts.
+Setup stores the key in a private Root file and refuses to replace an existing
+credential. Provider, pricing, egress and controller activation require separate
+configuration. Leave Stop latched until that configuration has been reviewed.
+
 Reinstall/upgrade stops the runtime and latches Stop when it is active; it does not
 silently restart or rearm. Start explicitly after reviewing the preserved Root
 configuration, then use the separate authenticated rearm procedure if appropriate.

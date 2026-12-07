@@ -153,6 +153,10 @@ def build(wheelhouse, output, *, revision=None, epoch=None):
         for name in ("pricing", "controller", "egress"):
             copy(ROOT / "packaging/config" / (name + ".json"), "/etc/mano/" + name + ".json", 0o600)
         copy(ROOT / "packaging/runtime/provider.json", "/etc/mano/provider.json", 0o600)
+        root_commands = {
+            "mano-task", "mano-core-step", "mano-runtime-setup", "mano-package-catalog",
+            "mano-package-recovery", "mano-provider-setup",
+        }
         for name, module in (
             ("mano-prompt", "mano_prompt"),
             ("mano-approve", "mano_prompt.approve"),
@@ -162,22 +166,13 @@ def build(wheelhouse, output, *, revision=None, epoch=None):
             ("mano-runtime-setup", "mano_runtime.administration"),
             ("mano-package-catalog", "mano_runtime.package_catalog"),
             ("mano-package-recovery", "mano_runtime.recovery"),
+            ("mano-provider-setup", "mano_broker.provider_setup"),
         ):
-            path = (
-                stage
-                / (
-                    "usr/sbin/"
-                    if name in {"mano-task", "mano-core-step", "mano-runtime-setup",
-                                "mano-package-catalog", "mano-package-recovery"}
-                    else "usr/bin/"
-                )
-                / name
-            )
+            path = stage / ("usr/sbin" if name in root_commands else "usr/bin") / name
             path.parent.mkdir(parents=True, exist_ok=True)
             safe = (
                 "env -i PATH=/usr/sbin:/usr/bin:/bin LANG=C.UTF-8 "
-                if name in {"mano-task", "mano-core-step", "mano-runtime-setup",
-                            "mano-package-catalog", "mano-package-recovery"}
+                if name in root_commands
                 else "env "
             )
             path.write_text(
