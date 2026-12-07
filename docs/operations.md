@@ -208,3 +208,9 @@ Select **mano-OS recovery console** from the ISO boot menu. The entry uses the
 live image in text mode, disables live persistence, and masks the runtime
 target for that boot. Use the console to inspect the system before choosing
 any repair or rollback operation.
+
+## Guided installation filesystem
+
+The development ISO offers Btrfs as the guided installer default. Choose the
+target disk and confirm the partitioning in Debian Installer. Btrfs provides
+the root subvolume used by the installed-system snapshot checks.

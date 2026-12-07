@@ -4,6 +4,7 @@ on:
     paths:
       - .github/workflows/live-image.yml
       - scripts/build_live_image.sh
+      - packaging/image/installer-preseed.cfg
       - scripts/probe_image_recovery.py
       - scripts/probe_live_image_install.sh
   workflow_dispatch:
@@ -51,6 +52,8 @@ jobs:
             > "$report/iso-layout.txt" 2>&1
           grep -Fq "'/install/vmlinuz'" "$report/iso-layout.txt"
           grep -Fq "'/install/initrd.gz'" "$report/iso-layout.txt"
+          xorriso -osirrox on -indev "$iso" -extract /install/preseed.cfg "$report/installer-preseed.cfg"
+          cmp packaging/image/installer-preseed.cfg "$report/installer-preseed.cfg"
           xorriso -osirrox on -indev "$iso" -extract /isolinux/isolinux.cfg "$report/isolinux.cfg"
           grep -x 'timeout 50' "$report/isolinux.cfg"
           xorriso -osirrox on -indev "$iso" -extract /boot/grub/config.cfg "$report/grub-config.cfg"
@@ -119,7 +122,8 @@ jobs:
             | tee "$proof/ephemeral-signature-verification.txt"
       - name: Install the ISO to a fresh disk and boot it
         run: |
-          bash scripts/probe_live_image_install.sh "$RUNNER_TEMP/mano-media/mano-os-development_amd64.iso" \
+          MANO_CI_VERIFY_BTRFS=true bash scripts/probe_live_image_install.sh \
+            "$RUNNER_TEMP/mano-media/mano-os-development_amd64.iso" \
             "$RUNNER_TEMP/mano-image-evidence"
       - name: Upload installation media candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

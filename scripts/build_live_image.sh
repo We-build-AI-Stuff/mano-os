@@ -29,6 +29,7 @@ cd image
 lb config --ignore-system-defaults --mode debian --distribution trixie --architecture amd64 \
     --binary-image iso-hybrid --bootloaders 'syslinux grub-efi' --debian-installer live \
     --debian-installer-gui false --iso-volume 'mano-OS development' \
+    --debian-installer-preseedfile preseed.cfg \
     --bootappend-live 'boot=live components hostname=mano console=tty0 console=ttyS0,115200n8'
 mkdir -p config/packages.chroot config/bootloaders/{isolinux,grub-pc}
 recovery_args='nopersistence systemd.unit=multi-user.target systemd.mask=mano-runtime.target'
@@ -63,6 +64,7 @@ menuentry 'mano-OS recovery console' --hotkey=r {
 EOF
 } > config/bootloaders/grub-pc/grub.cfg
 cp /output/mano-runtime_*_amd64.deb config/packages.chroot/
+install -Dm0644 /source/packaging/image/installer-preseed.cfg config/preseed/filesystem.cfg.installer
 lb build
 test -s live-image-amd64.hybrid.iso
 mv live-image-amd64.hybrid.iso /output/mano-os-development_amd64.iso
