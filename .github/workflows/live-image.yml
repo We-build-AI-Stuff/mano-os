@@ -4,13 +4,14 @@ on:
     paths:
       - .github/workflows/live-image.yml
       - scripts/build_live_image.sh
+      - scripts/probe_live_image_install.sh
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   live-image:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -19,7 +20,11 @@ jobs:
         run: |
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge $((14 * 1024 * 1024))
           mkdir -p "$RUNNER_TEMP/mano-source" "$RUNNER_TEMP/mano-media" "$RUNNER_TEMP/mano-image-evidence"
-          bash scripts/install_ci_ubuntu_deps.sh qemu-system-x86 ovmf xorriso squashfs-tools gnupg gpgv
+          bash scripts/install_ci_ubuntu_deps.sh qemu-system-x86 qemu-utils ovmf xorriso squashfs-tools gnupg gpgv cpio acl
+          command -v qemu-img qemu-system-x86_64 cpio
+          if [[ -e /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
       - name: Build a Debian live and installer ISO
         run: |
           set -o pipefail
@@ -100,6 +105,10 @@ jobs:
             --fingerprint "$signer" --package "${packages[0]}" \
             --image "$media/mano-os-development_amd64.iso" \
             | tee "$proof/ephemeral-signature-verification.txt"
+      - name: Install the ISO to a fresh disk and boot it
+        run: |
+          bash scripts/probe_live_image_install.sh "$RUNNER_TEMP/mano-media/mano-os-development_amd64.iso" \
+            "$RUNNER_TEMP/mano-image-evidence"
       - name: Upload installation media candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
