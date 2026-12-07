@@ -175,6 +175,14 @@ old, still-unexpired unused grant while task data persist. It then checks a fres
 postboot workflow and native human Stop. Physical input, login-manager integration,
 hardware performance and the full original distribution gates remain separate.
 
+## Sign in to the installed development image
+
+After a fresh install, the login screen opens the prompt-only Sway session for
+the authenticated Debian user. The development image uses `greetd` on VT 7.
+Use the separate console on VT 1 for root enrollment and recovery. The login
+screen leaves the runtime disabled until you explicitly enroll and enable it.
+The ISO's live session continues to use its console login.
+
 ## Verify release media before installation
 
 Publish a `SHA256SUMS` file containing only the chosen runtime package and ISO.

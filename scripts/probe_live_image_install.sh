@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Run on a disposable Linux CI runner with an already built and inspected ISO.
 set -euo pipefail
-if [[ ${GITHUB_ACTIONS:-} != true || $(uname -s) != Linux || $# != 2 ]]; then
-    echo 'Expected a Linux CI runner, candidate ISO and evidence directory' >&2
+if [[ ${GITHUB_ACTIONS:-} != true || $(uname -s) != Linux || $# -lt 2 || $# -gt 3 ||
+      ( $# == 3 && $3 != --verify-login ) ]]; then
+    echo 'Expected a Linux CI runner, candidate ISO, evidence directory and optional --verify-login' >&2
     exit 1
 fi
 iso=$(realpath "$1")
@@ -17,6 +18,12 @@ installer_args='auto=true priority=critical console=ttyS0,115200n8 DEBIAN_FRONTE
 if [[ ${MANO_CI_VERIFY_BTRFS:-false} == true ]]; then
     : > "$seed/mano-ci-check-btrfs"
     installer_args+=' file=/cdrom/install/preseed.cfg'
+fi
+login_hash='!'
+if [[ ${3:-} == --verify-login ]]; then
+    : > "$seed/mano-ci-check-greeter"
+    login_password=$(openssl rand -hex 20)
+    login_hash=$(printf '%s\n' "$login_password" | openssl passwd -6 -stdin)
 fi
 xorriso -osirrox on -indev "$iso" -extract /install/vmlinuz "$work/vmlinuz" \
     -extract /install/initrd.gz "$work/initrd.gz"
@@ -36,7 +43,6 @@ d-i time/zone string UTC
 d-i passwd/root-login boolean false
 d-i passwd/user-fullname string Disposable Installer Test User
 d-i passwd/username string mano-ci
-d-i passwd/user-password-crypted password !
 d-i partman-auto/disk string /dev/vda
 d-i partman-auto/method string regular
 d-i partman-auto/choose_recipe select atomic
@@ -55,6 +61,7 @@ d-i finish-install/reboot_in_progress note
 d-i cdrom-detect/eject boolean false
 d-i debian-installer/exit/poweroff boolean true
 EOF
+printf 'd-i passwd/user-password-crypted password %s\n' "$login_hash" >> "$seed/preseed.cfg"
 
 cat > "$seed/mano-ci-install-witness" <<'EOF'
 set -eu
@@ -64,8 +71,15 @@ cp /mano-ci-first-boot.service /target/etc/systemd/system/mano-ci-first-boot.ser
 if [ -f /mano-ci-check-btrfs ]; then
     touch /target/usr/local/sbin/mano-ci-check-btrfs
 fi
-mkdir -p /target/etc/systemd/system/multi-user.target.wants
-ln -s ../mano-ci-first-boot.service /target/etc/systemd/system/multi-user.target.wants/mano-ci-first-boot.service
+target=multi-user.target
+if [ -f /mano-ci-check-greeter ]; then
+    touch /target/usr/local/sbin/mano-ci-check-greeter
+    cp /mano-ci-check-prompt /target/usr/local/sbin/mano-ci-check-prompt
+    chmod 0755 /target/usr/local/sbin/mano-ci-check-prompt
+    target=graphical.target
+fi
+mkdir -p "/target/etc/systemd/system/$target.wants"
+ln -s ../mano-ci-first-boot.service "/target/etc/systemd/system/$target.wants/mano-ci-first-boot.service"
 EOF
 
 cat > "$seed/mano-ci-first-boot" <<'EOF'
@@ -91,14 +105,56 @@ if [ -f /usr/local/sbin/mano-ci-check-btrfs ]; then
     test "$(cat "$sentinel")" = before
     printf 'MANO_BTRFS_INSTALL_OK subvolume=%s snapshot=%s restore=verified\n' "$subvolume" "$snapshot"
 fi
+if [ -f /usr/local/sbin/mano-ci-check-greeter ]; then
+    systemctl is-active --quiet greetd.service
+    attempt=0
+    while ! ps -C agreety -o user:32=,args= \
+        | grep -Eq '^_greetd +/usr/sbin/agreety --cmd /usr/local/bin/mano-image-session$'; do
+        attempt=$((attempt + 1))
+        test "$attempt" -lt 20
+        sleep 1
+    done
+    printf 'MANO_GREETER_READY uid=%s session=/usr/local/bin/mano-image-session\n' "$(id -u _greetd)"
+    uid=$(id -u mano-ci)
+    attempt=0
+    export MANO_CI_SESSION_UID="$uid"
+    while ! /usr/local/sbin/mano-ci-check-prompt; do
+        attempt=$((attempt + 1))
+        test "$attempt" -lt 90
+        sleep 1
+    done
+    printf 'MANO_PROMPT_LOGIN_OK uid=%s app_id=org.mano.Prompt\n' "$uid"
+fi
 printf 'MANO_FRESH_INSTALL_OK root=%s package=%s runtime=disabled\n' \
     "$root" "$(dpkg-query -W -f='${Version}' mano-runtime)"
 systemctl --no-block poweroff
 EOF
 
+cat > "$seed/mano-ci-check-prompt" <<'EOF'
+#!/bin/sh
+set -eu
+for socket in /run/user/"$MANO_CI_SESSION_UID"/sway-ipc."$MANO_CI_SESSION_UID".*.sock; do
+    [ -S "$socket" ] || continue
+    if runuser -u mano-ci -- /usr/bin/swaymsg -s "$socket" -t get_tree -r \
+        | python3 -c 'import json, sys
+def prompt_visible(node):
+    return (node.get("app_id") == "org.mano.Prompt" and node.get("focused") is True
+            or any(prompt_visible(child) for key in ("nodes", "floating_nodes")
+                   for child in node.get(key, ())))
+try:
+    sys.exit(0 if prompt_visible(json.load(sys.stdin)) else 1)
+except (ValueError, TypeError):
+    sys.exit(1)'; then
+        exit 0
+    fi
+done
+exit 1
+EOF
+
 cat > "$seed/mano-ci-first-boot.service" <<'EOF'
 [Unit]
 Description=Verify the CI-only fresh installation
+After=greetd.service
 
 [Service]
 Type=oneshot
@@ -131,11 +187,22 @@ timeout --kill-after=15s 25m "${guest[@]}" -accel "$accel" -cpu "$cpu" \
 # Boot the installed disk without an ISO or a host-provided kernel or initrd.
 # The short boot does not depend on KVM access after the installer exits.
 printf 'Installed disk QEMU accelerator: tcg\n' | tee -a "$report/install-accelerator.txt"
-timeout --kill-after=15s 6m "${guest[@]}" -accel tcg -cpu qemu64 \
-    -boot order=c -serial "file:$report/installed-serial.log"
+installed=("${guest[@]}" -accel tcg -cpu qemu64 -boot order=c -serial "file:$report/installed-serial.log")
+if [[ ${3:-} == --verify-login ]]; then
+    MANO_CI_LOGIN_PASSWORD="$login_password" python3 "$(dirname "$0")/probe_image_login.py" \
+        "$work" "$report" "${installed[@]}"
+else
+    timeout --kill-after=15s 6m "${installed[@]}"
+fi
 grep -aoE 'MANO_FRESH_INSTALL_OK root=/dev/vda[0-9]+ package=[^[:space:]]+ runtime=disabled' \
     "$report/installed-serial.log" > "$report/fresh-install-result.txt"
 if [[ ${MANO_CI_VERIFY_BTRFS:-false} == true ]]; then
     grep -aoE 'MANO_BTRFS_INSTALL_OK subvolume=/[^[:space:]]+ snapshot=[0-9]+ restore=verified' \
         "$report/installed-serial.log" > "$report/btrfs-install-result.txt"
+fi
+if [[ ${3:-} == --verify-login ]]; then
+    grep -aoE 'MANO_GREETER_READY uid=[1-9][0-9]* session=/usr/local/bin/mano-image-session' \
+        "$report/installed-serial.log" > "$report/greeter-result.txt"
+    grep -aoE 'MANO_PROMPT_LOGIN_OK uid=[1-9][0-9]* app_id=org\.mano\.Prompt' \
+        "$report/installed-serial.log" > "$report/prompt-login-result.txt"
 fi

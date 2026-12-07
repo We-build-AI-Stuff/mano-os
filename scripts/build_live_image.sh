@@ -41,6 +41,13 @@ sed 's/^timeout 0$/timeout 50/' "$isolinux_template" > config/bootloaders/isolin
     cat /usr/share/live/build/bootloaders/grub-pc/config.cfg
     printf '\nset timeout=5\n'
 } > config/bootloaders/grub-pc/config.cfg
+mkdir -p config/package-lists
+printf 'greetd\n' > config/package-lists/mano-image.list.chroot
+includes=config/includes.chroot
+install -Dm0644 /source/packaging/image/greetd.toml "$includes/etc/greetd/config.toml"
+install -Dm0644 /source/packaging/image/greetd-installed.conf \
+    "$includes/etc/systemd/system/greetd.service.d/10-installed-system.conf"
+install -Dm0755 /source/packaging/image/mano-image-session "$includes/usr/local/bin/mano-image-session"
 {
     cat /usr/share/live/build/bootloaders/syslinux_common/live.cfg.in
     cat <<EOF
