@@ -93,6 +93,17 @@ authority. Keep the same limits when explicitly retrying an uncertain request.
 Closing the window leaves any server-side pending challenge to expire; it does not
 approve or revoke it. Independent Stop revokes authority and running work.
 
+## Approve a task model budget
+
+For a provisioned task, run `mano-budget PROMPT_ID --money-micro-usd AMOUNT --tokens COUNT`
+from your enrolled human terminal. One US dollar is 1,000,000 micro-dollars.
+Review the task and both limits before confirming with native PAM. This budget
+only authorizes spending within the approved limits. Disclosing a prompt or
+captured output to the model still requires a separate approval.
+
+If acknowledgement is uncertain, reuse the printed `--request-key` with the
+same prompt ID and limits to recover the existing request.
+
 ## View a verified result
 
 For an acknowledged request with a workspace, **View verified result** opens a

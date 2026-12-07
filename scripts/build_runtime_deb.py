@@ -157,6 +157,7 @@ def build(wheelhouse, output, *, revision=None, epoch=None):
             ("mano-prompt", "mano_prompt"),
             ("mano-approve", "mano_prompt.approve"),
             ("mano-mode", "mano_prompt.mode"),
+            ("mano-budget", "mano_prompt.budget"),
             ("mano-task", "mano_broker.task_factory"),
             ("mano-core-step", "mano_broker.lifecycle"),
             ("mano-runtime-setup", "mano_runtime.administration"),

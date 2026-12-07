@@ -11,6 +11,7 @@ from mano_protocol.actions import identifier
 from mano_protocol.profiles import configuration, scope
 
 from .approve import approve, rpc
+from .approve import task_approval_ack as parse_profile_ack
 
 MODES = ('supervised', 'auto', 'full-access')
 
@@ -21,25 +22,6 @@ def profile_packet(prompt_id, request_key, args):
             + identifier(request_key).encode('ascii') + bytes([MODES.index(args['mode'])])
             + args['duration_seconds'].to_bytes(2, 'big') + bytes([args['max_actions']])
             + args['max_timeout_seconds'].to_bytes(2, 'big'))
-
-
-def parse_profile_ack(result, prompt_id):
-    identifier(prompt_id)
-    if (not isinstance(result, dict) or set(result) != {
-            'schema_version', 'ok', 'prompt_id', 'task_id', 'approval'}
-            or result['schema_version'] != '1.0' or result['ok'] is not True
-            or result['prompt_id'] != prompt_id):
-        raise ValueError('Invalid profile acknowledgement')
-    identifier(result['task_id'])
-    pending = result['approval']
-    if not isinstance(pending, dict) or set(pending) != {'approval_id', 'state', 'grant_id'}:
-        raise ValueError('Invalid profile challenge')
-    identifier(pending['approval_id'])
-    if pending['state'] == 'approved':
-        identifier(pending['grant_id'])
-    elif pending['state'] != 'pending' or pending['grant_id'] is not None:
-        raise ValueError('Profile challenge unavailable; nothing was activated')
-    return result
 
 
 def parse_profile_status(result, prompt_id):

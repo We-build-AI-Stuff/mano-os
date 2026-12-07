@@ -18,6 +18,25 @@ def view_packet(approval_id):
     return b"\x01\x01" + identifier(approval_id).encode("ascii")
 
 
+def task_approval_ack(result, prompt_id):
+    identifier(prompt_id)
+    if (not isinstance(result, dict) or set(result) != {
+            'schema_version', 'ok', 'prompt_id', 'task_id', 'approval'}
+            or result['schema_version'] != '1.0' or result['ok'] is not True
+            or result['prompt_id'] != prompt_id):
+        raise ValueError('Invalid task acknowledgement')
+    identifier(result['task_id'])
+    pending = result['approval']
+    if not isinstance(pending, dict) or set(pending) != {'approval_id', 'state', 'grant_id'}:
+        raise ValueError('Invalid task challenge')
+    identifier(pending['approval_id'])
+    if pending['state'] == 'approved':
+        identifier(pending['grant_id'])
+    elif pending['state'] != 'pending' or pending['grant_id'] is not None:
+        raise ValueError('Task challenge unavailable')
+    return result
+
+
 def rearm_view_packet():
     return b"\x01\x03"
 
@@ -114,7 +133,7 @@ def approve(approval_id=None, *, rearming=False, expected=None):
     ):
         raise ValueError("Approval is not bound to this human and request")
     if expected is not None and any(view.get(key) != value for key, value in expected.items()):
-        raise ValueError('Approval differs from the requested profile/task/scope')
+        raise ValueError('Approval differs from the requested task or limits')
     print("Allow new tasks again; old permissions stay revoked:" if rearming else
           "Broker-owned operation (reason_untrusted is only model explanation):")
     print(json.dumps(view, indent=2, sort_keys=True, ensure_ascii=True))

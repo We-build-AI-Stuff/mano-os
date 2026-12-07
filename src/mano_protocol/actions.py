@@ -59,6 +59,15 @@ def text(value, maximum=4096, *, allow_empty=False):
     return value
 
 
+def model_budget_args(args):
+    if not isinstance(args, dict) or set(args) != {'money_micro_usd', 'tokens'}:
+        raise ValueError('Unexpected model budget fields')
+    for key, maximum in (('money_micro_usd', 10**12), ('tokens', 10**9)):
+        if type(args[key]) is not int or not 1 <= args[key] <= maximum:
+            raise ValueError('Invalid bounded model budget')
+    return dict(args)
+
+
 def relative_path(value):
     text(value)
     path = PurePosixPath(value)
@@ -148,11 +157,7 @@ class ActionRequest:
 
             configuration(args)
         elif capability == Capability.BUDGET:
-            if set(args) != {'money_micro_usd', 'tokens'}:
-                raise ValueError('Unexpected model budget fields')
-            for key, maximum in (('money_micro_usd', 10**12), ('tokens', 10**9)):
-                if type(args[key]) is not int or not 1 <= args[key] <= maximum:
-                    raise ValueError('Invalid bounded model budget')
+            model_budget_args(args)
         elif capability == Capability.DESKTOP:
             from mano_desktop.protocol import opening
 
