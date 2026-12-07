@@ -14,9 +14,18 @@ CLIENT = """import json,sys,time
 from mano_core.broker import BrokerClient,read_terminal_output
 from mano_core.packages import PackagePlan
 value=json.load(sys.stdin);transport=BrokerClient()
+status_timeouts=0
 def client(packet):
+ global status_timeouts
  time.sleep(.12)
- return transport(packet)
+ try:
+  return transport(packet)
+ except TimeoutError:
+  # Repeat one read-only observation. A lost proposal reply has unknown effects.
+  if packet['operation']!='status' or status_timeouts:
+   raise
+  status_timeouts+=1
+  return transport(packet)
 try:
  worker=PackagePlan.start(client,proposed=value['proposal'],grant_id=value['grant_id'])
  if value.get('start_only'):
@@ -41,7 +50,8 @@ try:
   assert failure['error']=='package-plan-unavailable'
   assert failure['stage'] in {'admission','catalog','import','cache','resolve','forecast','recheck'}
   result=dict(failed=True,metadata=failed['metadata'],failure=failure)
- print(json.dumps(dict(action_id=worker.action_id,state=state['state'],result=result)))
+ print(json.dumps(dict(action_id=worker.action_id,state=state['state'],result=result,
+                       status_timeouts=status_timeouts)))
 finally:transport.close()
 """
 
