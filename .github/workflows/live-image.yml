@@ -4,6 +4,7 @@ on:
     paths:
       - .github/workflows/live-image.yml
       - scripts/build_live_image.sh
+      - packaging/image/**
   workflow_dispatch:
 permissions:
   contents: read
@@ -53,6 +54,15 @@ jobs:
           unsquashfs -cat "$RUNNER_TEMP/live.squashfs" var/lib/dpkg/status > "$report/installed-packages.txt"
           awk 'BEGIN {RS=""; FS="\n"} /^Package: mano-runtime\n/ && /Status: install ok installed/ {found=1} END {exit !found}' \
             "$report/installed-packages.txt"
+          awk 'BEGIN {RS=""; FS="\n"} /^Package: greetd\n/ && /Status: install ok installed/ {found=1} END {exit !found}' \
+            "$report/installed-packages.txt"
+          unsquashfs -cat "$RUNNER_TEMP/live.squashfs" etc/greetd/config.toml > "$report/greetd-config.toml"
+          cmp packaging/image/greetd.toml "$report/greetd-config.toml"
+          unsquashfs -cat "$RUNNER_TEMP/live.squashfs" etc/systemd/system/greetd.service.d/10-installed-system.conf \
+            > "$report/greetd-installed.conf"
+          cmp packaging/image/greetd-installed.conf "$report/greetd-installed.conf"
+          unsquashfs -cat "$RUNNER_TEMP/live.squashfs" usr/local/bin/mano-image-session \
+            | cmp packaging/image/mano-image-session -
           boot_iso() (
             mode=$1
             serial=$2
