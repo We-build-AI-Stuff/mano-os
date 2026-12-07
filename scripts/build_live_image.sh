@@ -31,6 +31,7 @@ lb config --ignore-system-defaults --mode debian --distribution trixie --archite
     --debian-installer-gui false --iso-volume 'mano-OS development' \
     --bootappend-live 'boot=live components hostname=mano console=tty0 console=ttyS0,115200n8'
 mkdir -p config/packages.chroot config/bootloaders/{isolinux,grub-pc}
+recovery_args='nopersistence systemd.unit=multi-user.target systemd.mask=mano-runtime.target'
 # The Debian BIOS menu waits for input by default. Boot its live entry after five seconds.
 isolinux_template=/usr/share/live/build/bootloaders/isolinux/isolinux.cfg
 grep -qx 'timeout 0' "$isolinux_template"
@@ -46,6 +47,28 @@ install -Dm0644 /source/packaging/image/greetd.toml "$includes/etc/greetd/config
 install -Dm0644 /source/packaging/image/greetd-installed.conf \
     "$includes/etc/systemd/system/greetd.service.d/10-installed-system.conf"
 install -Dm0755 /source/packaging/image/mano-image-session "$includes/usr/local/bin/mano-image-session"
+{
+    cat /usr/share/live/build/bootloaders/syslinux_common/live.cfg.in
+    cat <<EOF
+
+label mano-recovery-@FLAVOUR@
+    menu immediate
+    menu label mano-OS ^recovery console
+    linux @LINUX@
+    initrd @INITRD@
+    append @APPEND_LIVE@ $recovery_args
+EOF
+} > config/bootloaders/isolinux/live.cfg.in
+{
+    cat /usr/share/live/build/bootloaders/grub-pc/grub.cfg
+    cat <<EOF
+
+menuentry 'mano-OS recovery console' --hotkey=r {
+    linux @KERNEL_LIVE@ @APPEND_LIVE@ $recovery_args
+    initrd @INITRD_LIVE@
+}
+EOF
+} > config/bootloaders/grub-pc/grub.cfg
 cp /output/mano-runtime_*_amd64.deb config/packages.chroot/
 lb build
 test -s live-image-amd64.hybrid.iso

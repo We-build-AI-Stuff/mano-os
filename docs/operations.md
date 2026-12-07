@@ -209,3 +209,10 @@ The verifier needs Python 3.11 or newer and `gpgv`. A successful run confirms
 the signature and both file digests. This is a release verification procedure.
 Current prototype CI packages are unsigned, and CI exercises signing with an
 ephemeral test key.
+
+## Development ISO recovery console
+
+Select **mano-OS recovery console** from the ISO boot menu. The entry uses the
+live image in text mode, disables live persistence, and masks the runtime
+target for that boot. Use the console to inspect the system before choosing
+any repair or rollback operation.
