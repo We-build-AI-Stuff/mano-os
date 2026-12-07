@@ -26,9 +26,20 @@ dpkg-query -W live-build debootstrap xorriso squashfs-tools > /output/build-tool
 
 mkdir image
 cd image
+# Pin the build archive independently of the update repositories inside the image.
+snapshot=20261206T000000Z
+debian_snapshot="https://snapshot.debian.org/archive/debian/$snapshot"
+security_snapshot="https://snapshot.debian.org/archive/debian-security/$snapshot"
+printf '%s\n' "$debian_snapshot" "$security_snapshot" > /output/build-repositories.txt
 lb config --ignore-system-defaults --mode debian --distribution trixie --architecture amd64 \
     --binary-image iso-hybrid --bootloaders 'syslinux grub-efi' --debian-installer live \
     --debian-installer-gui false --iso-volume 'mano-OS development' \
+    --debian-installer-preseedfile preseed.cfg \
+    --mirror-bootstrap "$debian_snapshot" --mirror-chroot "$debian_snapshot" \
+    --mirror-chroot-security "$security_snapshot" --mirror-debian-installer "$debian_snapshot" \
+    --mirror-binary https://deb.debian.org/debian --mirror-binary-security https://deb.debian.org/debian-security \
+    --debootstrap-options '--include=ca-certificates' \
+    --apt-options '--yes -o Acquire::Check-Valid-Until=false' \
     --bootappend-live 'boot=live components hostname=mano console=tty0 console=ttyS0,115200n8'
 mkdir -p config/packages.chroot config/bootloaders/{isolinux,grub-pc}
 recovery_args='nopersistence systemd.unit=multi-user.target systemd.mask=mano-runtime.target'
@@ -40,6 +51,13 @@ sed 's/^timeout 0$/timeout 50/' "$isolinux_template" > config/bootloaders/isolin
     cat /usr/share/live/build/bootloaders/grub-pc/config.cfg
     printf '\nset timeout=5\n'
 } > config/bootloaders/grub-pc/config.cfg
+mkdir -p config/package-lists
+printf 'greetd\n' > config/package-lists/mano-image.list.chroot
+includes=config/includes.chroot
+install -Dm0644 /source/packaging/image/greetd.toml "$includes/etc/greetd/config.toml"
+install -Dm0644 /source/packaging/image/greetd-installed.conf \
+    "$includes/etc/systemd/system/greetd.service.d/10-installed-system.conf"
+install -Dm0755 /source/packaging/image/mano-image-session "$includes/usr/local/bin/mano-image-session"
 {
     cat /usr/share/live/build/bootloaders/syslinux_common/live.cfg.in
     cat <<EOF
@@ -63,6 +81,7 @@ menuentry 'mano-OS recovery console' --hotkey=r {
 EOF
 } > config/bootloaders/grub-pc/grub.cfg
 cp /output/mano-runtime_*_amd64.deb config/packages.chroot/
+install -Dm0644 /source/packaging/image/installer-preseed.cfg config/preseed/filesystem.cfg.installer
 lb build
 test -s live-image-amd64.hybrid.iso
 mv live-image-amd64.hybrid.iso /output/mano-os-development_amd64.iso

@@ -4,8 +4,10 @@ on:
     paths:
       - .github/workflows/live-image.yml
       - scripts/build_live_image.sh
+      - packaging/image/**
       - scripts/probe_image_recovery.py
       - scripts/probe_live_image_install.sh
+      - scripts/probe_image_login.py
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +23,7 @@ jobs:
         run: |
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge $((14 * 1024 * 1024))
           mkdir -p "$RUNNER_TEMP/mano-source" "$RUNNER_TEMP/mano-media" "$RUNNER_TEMP/mano-image-evidence"
-          bash scripts/install_ci_ubuntu_deps.sh qemu-system-x86 qemu-utils ovmf xorriso squashfs-tools gnupg gpgv cpio acl
+          bash scripts/install_ci_ubuntu_deps.sh qemu-system-x86 qemu-utils ovmf xorriso squashfs-tools gnupg gpgv cpio acl openssl
           command -v qemu-img qemu-system-x86_64 cpio
           if [[ -e /dev/kvm ]]; then
             sudo setfacl -m "u:$(id -un):rw" /dev/kvm
@@ -47,10 +49,13 @@ jobs:
           iso="$media/mano-os-development_amd64.iso"
           (cd "$media" && sha256sum --strict -c SHA256SUMS)
           cp "$media/SHA256SUMS" "$report/verified-media-sha256.txt"
+          cp "$media/build-repositories.txt" "$report/build-repositories.txt"
           xorriso -indev "$iso" -report_el_torito plain -find / -type f -exec lsdl \
             > "$report/iso-layout.txt" 2>&1
           grep -Fq "'/install/vmlinuz'" "$report/iso-layout.txt"
           grep -Fq "'/install/initrd.gz'" "$report/iso-layout.txt"
+          xorriso -osirrox on -indev "$iso" -extract /install/preseed.cfg "$report/installer-preseed.cfg"
+          cmp packaging/image/installer-preseed.cfg "$report/installer-preseed.cfg"
           xorriso -osirrox on -indev "$iso" -extract /isolinux/isolinux.cfg "$report/isolinux.cfg"
           grep -x 'timeout 50' "$report/isolinux.cfg"
           xorriso -osirrox on -indev "$iso" -extract /boot/grub/config.cfg "$report/grub-config.cfg"
@@ -64,8 +69,24 @@ jobs:
           done
           xorriso -osirrox on -indev "$iso" -extract /live/filesystem.squashfs "$RUNNER_TEMP/live.squashfs"
           unsquashfs -cat "$RUNNER_TEMP/live.squashfs" var/lib/dpkg/status > "$report/installed-packages.txt"
+          unsquashfs -cat "$RUNNER_TEMP/live.squashfs" etc/apt/sources.list > "$report/image-apt-sources.list"
+          grep -Eq '^deb[[:space:]]+https://deb\.debian\.org/debian-security/?[[:space:]]+trixie-security[[:space:]]' \
+            "$report/image-apt-sources.list"
+          if grep -Fq 'snapshot.debian.org' "$report/image-apt-sources.list"; then
+            echo 'The installed image must use the current Debian update repositories' >&2
+            exit 1
+          fi
           awk 'BEGIN {RS=""; FS="\n"} /^Package: mano-runtime\n/ && /Status: install ok installed/ {found=1} END {exit !found}' \
             "$report/installed-packages.txt"
+          awk 'BEGIN {RS=""; FS="\n"} /^Package: greetd\n/ && /Status: install ok installed/ {found=1} END {exit !found}' \
+            "$report/installed-packages.txt"
+          unsquashfs -cat "$RUNNER_TEMP/live.squashfs" etc/greetd/config.toml > "$report/greetd-config.toml"
+          cmp packaging/image/greetd.toml "$report/greetd-config.toml"
+          unsquashfs -cat "$RUNNER_TEMP/live.squashfs" etc/systemd/system/greetd.service.d/10-installed-system.conf \
+            > "$report/greetd-installed.conf"
+          cmp packaging/image/greetd-installed.conf "$report/greetd-installed.conf"
+          unsquashfs -cat "$RUNNER_TEMP/live.squashfs" usr/local/bin/mano-image-session \
+            | cmp packaging/image/mano-image-session -
           boot_iso() (
             mode=$1
             serial=$2
@@ -119,8 +140,9 @@ jobs:
             | tee "$proof/ephemeral-signature-verification.txt"
       - name: Install the ISO to a fresh disk and boot it
         run: |
-          bash scripts/probe_live_image_install.sh "$RUNNER_TEMP/mano-media/mano-os-development_amd64.iso" \
-            "$RUNNER_TEMP/mano-image-evidence"
+          MANO_CI_VERIFY_BTRFS=true bash scripts/probe_live_image_install.sh \
+            "$RUNNER_TEMP/mano-media/mano-os-development_amd64.iso" \
+            "$RUNNER_TEMP/mano-image-evidence" --verify-login
       - name: Upload installation media candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
