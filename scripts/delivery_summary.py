@@ -180,6 +180,18 @@ def render(directory, revision):
              'stock-workspace-report-window.json')
     reports = {name: load(directory, name) for name in names}
     architecture, broker, package, reboot, website, window = [reports[name][0] for name in names]
+    upgrade = package.get('signed_apt_upgrade') if package else None
+    signed_upgrade = (
+        reported(upgrade, ('unsigned_metadata_rejected', 'payload_verified',
+                           'settings_and_workspace_preserved', 'runtime_stopped_with_stop_latched'))
+        and type(upgrade.get('previous_version')) is str
+        and bool(re.fullmatch(r'[0-9][0-9A-Za-z.+~-]{0,79}', upgrade['previous_version']))
+        and upgrade.get('installed_version') == upgrade['previous_version'] + '+ci1'
+        and type(upgrade.get('signing_fingerprint')) is str
+        and bool(re.fullmatch(r'[0-9A-F]{40}', upgrade['signing_fingerprint']))
+        and type(upgrade.get('package_sha256')) is str
+        and bool(re.fullmatch(r'[0-9a-f]{64}', upgrade['package_sha256']))
+    )
     terminal = broker.get('terminal_execution') if broker else None
     desktop = terminal.get('private_desktop') if type(terminal) is dict else None
     workflow = (terminal.get('recorded_developer_workflow_witness')
@@ -232,6 +244,8 @@ def render(directory, revision):
             'services_inactive_on_install', 'policy_data_preserved_on_reinstall',
             'package_removed_services_stopped_data_preserved')),
          'Unsigned prototype package'),
+        ('Signed APT runtime upgrade', signed_upgrade,
+         'Disposable Debian VM and signing key, unsigned metadata rejection, Stop preserved'),
         ('Clean Debian reboot and old-grant rejection', reported(reboot, (
             'runtime_started_on_boot_without_setup', 'old_grant_replay_denied',
             'previous_workspace_data_preserved')),
