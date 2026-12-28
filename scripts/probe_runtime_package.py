@@ -357,10 +357,9 @@ print(json.dumps(control_request('prompt_context',dict(prompt_id=json.load(sys.s
 """,
             body=prompt,
         )
-        command("/usr/bin/mano-budget", "--help")
         budget_code, budget_output = native_terminal(
-            "mano_prompt.budget", (prompt, "--money-micro-usd", "1000", "--tokens", "512"),
-            actor="mano-human",
+            None, (prompt, "--money-micro-usd", "1000", "--tokens", "512"),
+            actor="mano-human", installed_command="/usr/bin/mano-budget",
             answers=((b"Approve this exact operation?", "y"), (b"OS authentication", password)),
         )
         assert budget_code == 0 and b"Task model budget approved." in budget_output
