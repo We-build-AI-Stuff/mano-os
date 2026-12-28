@@ -14,6 +14,11 @@ test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge $((8 * 1024 * 1024)
 work=$(mktemp -d "$RUNNER_TEMP/mano-fresh-install.XXXXXX")
 seed="$work/seed"
 mkdir -p "$seed"
+installer_args='auto=true priority=critical console=ttyS0,115200n8 DEBIAN_FRONTEND=text'
+if [[ ${MANO_CI_VERIFY_BTRFS:-false} == true ]]; then
+    : > "$seed/mano-ci-check-btrfs"
+    installer_args+=' file=/cdrom/install/preseed.cfg'
+fi
 login_hash='!'
 if [[ ${3:-} == --verify-login ]]; then
     : > "$seed/mano-ci-check-greeter"
@@ -63,6 +68,9 @@ set -eu
 cp /mano-ci-first-boot /target/usr/local/sbin/mano-ci-first-boot
 chmod 0755 /target/usr/local/sbin/mano-ci-first-boot
 cp /mano-ci-first-boot.service /target/etc/systemd/system/mano-ci-first-boot.service
+if [ -f /mano-ci-check-btrfs ]; then
+    touch /target/usr/local/sbin/mano-ci-check-btrfs
+fi
 target=multi-user.target
 if [ -f /mano-ci-check-greeter ]; then
     touch /target/usr/local/sbin/mano-ci-check-greeter
@@ -77,11 +85,26 @@ EOF
 cat > "$seed/mano-ci-first-boot" <<'EOF'
 #!/bin/sh
 set -eu
-root=$(findmnt -n -o SOURCE /)
+root=$(findmnt -n -o SOURCE / | cut -d '[' -f1)
 case "$root" in /dev/vda[0-9]*) ;; *) exit 1 ;; esac
 test "$(dpkg-query -W -f='${Status}' mano-runtime)" = 'install ok installed'
 test -x /usr/bin/mano-prompt
 test "$(systemctl is-enabled mano-runtime.target || true)" = disabled
+if [ -f /usr/local/sbin/mano-ci-check-btrfs ]; then
+    test "$(findmnt -n -o FSTYPE /)" = btrfs
+    subvolume=$(findmnt -n -o FSROOT /)
+    test "$subvolume" = /@rootfs
+    snapper --no-dbus -c mano-ci create-config /
+    sentinel=/etc/mano/ci-install-snapshot-sentinel
+    printf 'before\n' > "$sentinel"
+    snapshot=$(snapper --no-dbus -c mano-ci create --print-number --description ci-fresh-install)
+    case "$snapshot" in ''|*[!0-9]*) exit 1 ;; esac
+    test "$(btrfs property get "/.snapshots/$snapshot/snapshot" ro)" = ro=true
+    printf 'after\n' > "$sentinel"
+    snapper --no-dbus -c mano-ci undochange "$snapshot..0" "$sentinel"
+    test "$(cat "$sentinel")" = before
+    printf 'MANO_BTRFS_INSTALL_OK subvolume=%s snapshot=%s restore=verified\n' "$subvolume" "$snapshot"
+fi
 if [ -f /usr/local/sbin/mano-ci-check-greeter ]; then
     systemctl is-active --quiet greetd.service
     attempt=0
@@ -159,7 +182,7 @@ guest=(qemu-system-x86_64 -m 3072 -smp 2 -display none -monitor none -nic none -
     -drive "file=$disk,format=qcow2,if=virtio")
 timeout --kill-after=15s 25m "${guest[@]}" -accel "$accel" -cpu "$cpu" \
     -cdrom "$iso" -kernel "$work/vmlinuz" \
-    -initrd "$work/ci-initrd.gz" -append 'auto=true priority=critical console=ttyS0,115200n8 DEBIAN_FRONTEND=text' \
+    -initrd "$work/ci-initrd.gz" -append "$installer_args" \
     -serial "file:$report/installer-serial.log"
 # Boot the installed disk without an ISO or a host-provided kernel or initrd.
 # The short boot does not depend on KVM access after the installer exits.
@@ -173,6 +196,10 @@ else
 fi
 grep -aoE 'MANO_FRESH_INSTALL_OK root=/dev/vda[0-9]+ package=[^[:space:]]+ runtime=disabled' \
     "$report/installed-serial.log" > "$report/fresh-install-result.txt"
+if [[ ${MANO_CI_VERIFY_BTRFS:-false} == true ]]; then
+    grep -aoE 'MANO_BTRFS_INSTALL_OK subvolume=/[^[:space:]]+ snapshot=[0-9]+ restore=verified' \
+        "$report/installed-serial.log" > "$report/btrfs-install-result.txt"
+fi
 if [[ ${3:-} == --verify-login ]]; then
     grep -aoE 'MANO_GREETER_READY uid=[1-9][0-9]* session=/usr/local/bin/mano-image-session' \
         "$report/installed-serial.log" > "$report/greeter-result.txt"
