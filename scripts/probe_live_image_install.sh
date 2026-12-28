@@ -96,6 +96,14 @@ EOF
 cat > "$seed/mano-ci-first-boot" <<'EOF'
 #!/bin/sh
 set -eu
+poweroff_on_failure() {
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        systemctl --no-block poweroff || :
+    fi
+    exit "$status"
+}
+trap poweroff_on_failure EXIT
 root=$(findmnt -n -o SOURCE / | cut -d '[' -f1)
 case "$root" in /dev/vda[0-9]*) ;; *) exit 1 ;; esac
 test "$(dpkg-query -W -f='${Status}' mano-runtime)" = 'install ok installed'
