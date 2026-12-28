@@ -82,6 +82,40 @@ def verify_payload(*, preserved_configs=None):
     return len(manifest)
 
 
+def verify_provider_setup(configs):
+    setup = "/usr/sbin/mano-provider-setup"
+    key = Path("/etc/mano/credentials/openai")
+    stop = Path("/var/lib/mano-stopd/state")
+    before_stop = stop.read_bytes()
+    assert before_stop.endswith(b":latched\n")
+    assert not key.exists()
+    piped = subprocess.run(
+        [setup], input="refuse-pipe\n", capture_output=True, text=True, timeout=5,
+    )
+    assert piped.returncode == 1 and not key.exists()
+    status, output = native_terminal(None, actor="mano-human", installed_command=setup)
+    assert status == 1 and b"Provider API key:" not in output and not key.exists()
+    canary = "ci-installed-provider-setup-key"
+    try:
+        status, output = native_terminal(
+            None, answers=((b"Provider API key:", canary), (b"Confirm API key:", canary)),
+            installed_command=setup,
+        )
+        assert status == 0 and b'"credential_installed":true' in output
+        assert canary.encode() not in output and key.read_bytes() == canary.encode()
+        info = key.stat()
+        assert info.st_uid == info.st_gid == 0 and stat.S_IMODE(info.st_mode) == 0o600
+        status, output = native_terminal(None, installed_command=setup)
+        assert status == 1 and b"Provider API key:" not in output
+        assert key.read_bytes() == canary.encode()
+        assert stop.read_bytes() == before_stop
+        assert all(Path("/etc/mano/" + name + ".json").read_bytes() == data
+                   for name, data in configs.items())
+    finally:
+        if key.exists() and key.read_bytes() == canary.encode():
+            key.unlink()
+
+
 def signed_runtime_upgrade(source, previous):
     version = previous + "+ci1"
     with tempfile.TemporaryDirectory(prefix="mano-ci-apt-", dir="/opt") as directory:
@@ -374,6 +408,7 @@ print(json.dumps(control_request('prompt_context',dict(prompt_id=json.load(sys.s
         )
         assert query(dict(mode="permission_status", id=prompt))["profile"]["automatic"] is False
         assert Path("/var/lib/mano-stopd/state").read_text().endswith(":latched\n")
+        verify_provider_setup(before_configs)
         signed_upgrade = signed_runtime_upgrade(source, build["version"])
         assert POLICY.read_bytes() == before_uid and proof.read_text() == "package-ok"
         assert all(
@@ -418,6 +453,7 @@ print(json.dumps(control_request('prompt_context',dict(prompt_id=json.load(sys.s
             verified_installed_payload_files=payload_count,
             services_inactive_on_install=True,
             no_key_and_disabled_defaults=True,
+            installed_provider_setup_preserved_disabled_policies=True,
             explicit_enable_preserved_on_reinstall_removed_on_uninstall=True,
             root_tty_enrollment_and_conflicting_binding_denial=True,
             package_owned_production_gui_pam_profile=True,
