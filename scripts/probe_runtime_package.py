@@ -1,4 +1,4 @@
-"""Actual build/install/reinstall/remove witness, disposable Debian guest only."""
+"""Actual build, install, reinstall, signed upgrade, and removal in a disposable Debian guest."""
 
 import hashlib
 import json
@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -61,9 +62,14 @@ print(json.dumps(result))
     )
 
 
-def verify_payload():
+def verify_payload(*, preserved_configs=None):
     manifest = json.loads(Path("/usr/share/doc/mano-runtime/payload-sha256.json").read_text())
-    for name, digest in manifest.items():
+    config_digests = {
+        f"etc/mano/{name}.json": hashlib.sha256(data).hexdigest()
+        for name, data in (preserved_configs or {}).items()
+    }
+    assert config_digests.keys() <= manifest.keys()
+    for name, digest in (manifest | config_digests).items():
         path = Path("/") / name
         assert path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest, name
         info = path.stat()
@@ -74,6 +80,67 @@ def verify_payload():
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert not Path("/etc/mano/credentials/openai").exists()
     return len(manifest)
+
+
+def signed_runtime_upgrade(source, previous):
+    version = previous + "+ci1"
+    with tempfile.TemporaryDirectory(prefix="mano-ci-apt-", dir="/opt") as directory:
+        root = Path(directory)
+        root.chmod(0o755)  # The local APT transport runs as _apt.
+        repo = root / "repo"
+        keys = root / "gnupg"
+        repo.mkdir(mode=0o755)
+        keys.mkdir(mode=0o700)
+        build = command(
+            "/usr/bin/python3", str(ROOT / "scripts/build_runtime_deb.py"),
+            "--wheelhouse", "/opt/mano-runtime-wheelhouse", "--output", str(repo),
+            "--revision", source["revision"], "--source-date-epoch", str(source["epoch"]),
+            "--package-version", version, timeout=180,
+        )
+        package = json.loads(build.stdout)
+        (repo / "Packages").write_text(command("apt-ftparchive", "packages", ".", cwd=repo).stdout)
+        release = repo / "Release"
+        release.write_text(command("apt-ftparchive", "release", ".", cwd=repo).stdout)
+        gpg = ("gpg", "--batch", "--homedir", str(keys))
+        command(*gpg, "--pinentry-mode", "loopback", "--passphrase", "", "--quick-generate-key",
+                "mano-OS disposable package upgrade test", "ed25519", "sign", "1d")
+        listing = command(*gpg, "--with-colons", "--list-keys").stdout.splitlines()
+        fingerprint, = [line.split(":")[9] for line in listing if line.startswith("fpr:")]
+        keyring = root / "trusted.gpg"
+        command(*gpg, "--output", str(keyring), "--export", fingerprint)
+        keyring.chmod(0o644)
+        sources = root / "sources.list"
+        sources.write_text(f"deb [signed-by={keyring}] {repo.as_uri()} ./\n")
+        apt = (
+            "apt-get", "-o", f"Dir::Etc::sourcelist={sources}", "-o", "Dir::Etc::sourceparts=-",
+            "-o", f"Dir::State::lists={root / 'lists'}", "-o",
+            f"Dir::Cache::archives={root / 'archives'}",
+            "-o", "Acquire::AllowInsecureRepositories=false",
+            "-o", "APT::Get::AllowUnauthenticated=false",
+        )
+        dpkg_version = ("dpkg-query", "-W", "-f=${Version}", "mano-runtime")
+        (root / "lists").mkdir()
+        (root / "archives").mkdir()
+        unsigned = subprocess.run(
+            [*apt, "update"], capture_output=True, text=True, timeout=30,
+            env=dict(os.environ, LC_ALL="C"),
+        )
+        assert unsigned.returncode != 0 and "is not signed" in unsigned.stderr, unsigned.stderr
+        assert command(*dpkg_version).stdout.strip() == previous
+        command(
+            *gpg, "--pinentry-mode", "loopback", "--passphrase", "", "--local-user", fingerprint,
+            "--output", str(repo / "InRelease"), "--clearsign", str(release),
+        )
+        command(*apt, "update")
+        command(*apt, "-y", "install", "--only-upgrade", f"mano-runtime={version}", timeout=120)
+        assert command(*dpkg_version).stdout.strip() == version
+        build_info = json.loads(Path("/usr/share/doc/mano-runtime/build-info.json").read_text())
+        assert build_info["version"] == version and build_info["revision"] == source["revision"]
+        command("gpgconf", "--homedir", str(keys), "--kill", "gpg-agent")
+        return dict(
+            previous_version=previous, installed_version=version, signing_fingerprint=fingerprint,
+            package_sha256=package["sha256"], unsigned_metadata_rejected=True,
+        )
 
 
 def main():
@@ -307,6 +374,23 @@ print(json.dumps(control_request('prompt_context',dict(prompt_id=json.load(sys.s
         )
         assert query(dict(mode="permission_status", id=prompt))["profile"]["automatic"] is False
         assert Path("/var/lib/mano-stopd/state").read_text().endswith(":latched\n")
+        signed_upgrade = signed_runtime_upgrade(source, build["version"])
+        assert POLICY.read_bytes() == before_uid and proof.read_text() == "package-ok"
+        assert all(
+            Path("/etc/mano/" + name + ".json").read_bytes() == data
+            for name, data in before_configs.items()
+        )
+        assert Path("/var/lib/mano-stopd/state").read_text().endswith(":latched\n")
+        command("systemctl", "is-enabled", "--quiet", "mano-runtime.target")
+        assert subprocess.run(
+            ["systemctl", "is-active", "--quiet", "mano-runtime.target"], check=False, timeout=5,
+        ).returncode != 0
+        verify_payload(preserved_configs=before_configs)
+        signed_upgrade.update(
+            payload_verified=True,
+            settings_and_workspace_preserved=True,
+            runtime_stopped_with_stop_latched=True,
+        )
         command("dpkg", "--remove", "mano-runtime")
         installed = False
         assert not CODE.exists() and not Path("/usr/libexec/mano-stop").exists()
@@ -343,6 +427,7 @@ print(json.dumps(control_request('prompt_context',dict(prompt_id=json.load(sys.s
             effect_verified=False,
             policy_data_preserved_on_reinstall=True,
             reinstall_no_old_authority=True,
+            signed_apt_upgrade=signed_upgrade,
             package_removed_services_stopped_data_preserved=True,
             old_lab_environment_disabled=True,
             physical_input_provenance=None,
