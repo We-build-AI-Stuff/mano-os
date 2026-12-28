@@ -742,11 +742,13 @@ def main():
         }
     )
     app_startup = {}
-    for name, artifact in (
-        ("chromium", "browser-contract.json"),
-        ("writer", "office-contract.json"),
+    passed_probes = {probe.name for probe in PROBES if probe.status == "pass"}
+    for name, probe, artifact in (
+        ("chromium", "system-chromium-sandboxed-contract", "browser-contract.json"),
+        ("writer", "writer-sandboxed-document-contract", "office-contract.json"),
     ):
-        if (OUT / artifact).is_file():
+        # A recovered snapshot can still contain files written by the first boot.
+        if probe in passed_probes and (OUT / artifact).is_file():
             app_startup[name] = json.loads((OUT / artifact).read_text()).get("startup")
     RESOURCE_OBSERVATIONS["app_startup_observations"] = app_startup
     (OUT / "resources.json").write_text(json.dumps(RESOURCE_OBSERVATIONS, indent=2) + "\n")

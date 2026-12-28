@@ -143,6 +143,7 @@ def main():
     env = dict(os.environ, SAL_USE_VCLPLUGIN="gtk3", SAL_ACCESSIBILITY_ENABLED="1")
     log = (ROOT / "office-process.txt").open("w")
     launch_started = time.monotonic()
+    print("Writer probe: launching process", flush=True)
     proc = subprocess.Popen(
         [
             "/usr/bin/libreoffice",
@@ -178,12 +179,14 @@ def main():
         desktop = remote.ServiceManager.createInstanceWithContext(
             "com.sun.star.frame.Desktop", remote
         )
+        print("Writer probe: UNO connected, opening document", flush=True)
         document = desktop.loadComponentFromURL("private:factory/swriter", "_blank", 0, ())
         document_ready_seconds = time.monotonic() - launch_started
         document.Text.String = BEFORE
         document.storeAsURL("file:///workspace/contract.odt", properties(FilterName="writer8"))
         document.Text.String = AFTER
         assert document.isModified()
+        print("Writer probe: document ready, waiting for accessible Save", flush=True)
         saved_action = None
         inventory = []
         deadline = time.monotonic() + 30
@@ -232,6 +235,7 @@ def main():
         with zipfile.ZipFile(ROOT / "contract.odt") as archive:
             xml = archive.read("content.xml").decode()
         assert AFTER in xml and BEFORE not in xml
+        print("Writer probe: accessible Save confirmed, exporting PDF", flush=True)
         document.storeToURL(
             "file:///workspace/contract.pdf", properties(FilterName="writer_pdf_Export")
         )
@@ -258,6 +262,7 @@ def main():
             "scale_validation": None,
         }
         (ROOT / "office-ready.json").write_text(json.dumps(report, indent=2) + "\n")
+        print("Writer probe: saved files verified, ready for compositor observation", flush=True)
         deadline = time.monotonic() + 20
         while not (ROOT / "office-observer-done").exists():
             if time.monotonic() > deadline:
