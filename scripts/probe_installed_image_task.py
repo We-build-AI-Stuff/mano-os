@@ -57,6 +57,8 @@ def main():
         "/usr/bin/script", "--quiet", "--return",
         "--command", "/usr/sbin/mano-runtime-setup ci-human --start", "/dev/null",
     )
+    # Wait for both Type=notify units before making the first effectful request.
+    command("/usr/bin/systemctl", "start", "mano-broker.service", "mano-approve.service")
     receipt = prompt_client(
         "import json,sys; from mano_prompt.submit import submit_prompt; "
         "print(json.dumps(submit_prompt(json.load(sys.stdin))))",
@@ -135,4 +137,14 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        if isinstance(error.stderr, str) and error.stderr:
+            print(error.stderr[-4096:], file=sys.stderr, flush=True)
+        subprocess.run(
+            ["/usr/bin/journalctl", "-b", "--no-pager", "-n", "25", "-u", "mano-broker.service",
+             "-u", "mano-approve.service", "-u", "mano-stopd.service"],
+            check=False, timeout=8,
+        )
+        raise

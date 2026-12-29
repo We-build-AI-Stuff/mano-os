@@ -211,9 +211,17 @@ timeout --kill-after=15s 25m "${guest[@]}" -accel "$accel" -cpu "$cpu" \
     -initrd "$work/ci-initrd.gz" -append "$installer_args" \
     -serial "file:$report/installer-serial.log"
 # Boot the installed disk without an ISO or a host-provided kernel or initrd.
-# The short boot does not depend on KVM access after the installer exits.
-printf 'Installed disk QEMU accelerator: tcg\n' | tee -a "$report/install-accelerator.txt"
-installed=("${guest[@]}" -accel tcg -cpu qemu64 -boot order=c -serial "file:$report/installed-serial.log")
+# The task probe starts the packaged services under their normal CPU quotas.
+# Check the device again before using KVM for the installed guest.
+installed_accel=tcg
+installed_cpu=qemu64
+if [[ ${MANO_CI_VERIFY_INSTALL_TASK:-false} == true && -r /dev/kvm && -w /dev/kvm ]]; then
+    installed_accel=kvm
+    installed_cpu=host
+fi
+printf 'Installed disk QEMU accelerator: %s\n' "$installed_accel" | tee -a "$report/install-accelerator.txt"
+installed=("${guest[@]}" -accel "$installed_accel" -cpu "$installed_cpu" -boot order=c
+    -serial "file:$report/installed-serial.log")
 if [[ ${3:-} == --verify-login ]]; then
     MANO_CI_LOGIN_PASSWORD="$login_password" python3 "$(dirname "$0")/probe_image_login.py" \
         "$work" "$report" "${installed[@]}"
