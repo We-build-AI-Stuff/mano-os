@@ -16,7 +16,7 @@ class DeliverySummaryTests(unittest.TestCase):
     def test_missing_reports_do_not_establish_any_journey_or_phase(self):
         with tempfile.TemporaryDirectory() as directory:
             result = summary.render(Path(directory), 'a'*40)
-            self.assertEqual(result.count('| Not established in collected reports |'), 11)
+            self.assertEqual(result.count('| Not established in collected reports |'), 12)
         self.assertIn('not an independent', result.replace('\n', ' '))
         self.assertIn('physical 8 GB performance', result)
 
@@ -67,6 +67,34 @@ class DeliverySummaryTests(unittest.TestCase):
                 path.write_text(json.dumps(dict(terminal_execution=dict(terminal,
                     recorded_developer_workflow_witness=changed))))
                 self.assertNotIn('| Reported by fixture |', summary.render(root, 'a'*40))
+
+    def test_signed_apt_upgrade_requires_new_version_and_preservation_checks(self):
+        upgrade = dict(
+            previous_version='0.1.0~prototype2',
+            installed_version='0.1.0~prototype2+ci1',
+            signing_fingerprint='A'*40,
+            package_sha256='b'*64,
+            unsigned_metadata_rejected=True,
+            payload_verified=True,
+            settings_and_workspace_preserved=True,
+            runtime_stopped_with_stop_latched=True,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root/'runtime-package.json'
+            path.write_text(json.dumps(dict(signed_apt_upgrade=upgrade)))
+            result = summary.render(root, 'a'*40)
+            self.assertIn('Signed APT runtime upgrade | Reported by fixture', result)
+            self.assertIn('Disposable Debian VM and signing key', result)
+            for value in (
+                dict(installed_version=upgrade['previous_version']),
+                dict(package_sha256='short'),
+                dict(unsigned_metadata_rejected=1),
+                dict(runtime_stopped_with_stop_latched=False),
+            ):
+                path.write_text(json.dumps(dict(signed_apt_upgrade=upgrade | value)))
+                self.assertIn('Signed APT runtime upgrade | Not established',
+                              summary.render(root, 'a'*40))
 
     def test_website_row_requires_successful_separate_actions_and_browser_evidence(self):
         build = dict(action_id='b'*32, output=dict(
