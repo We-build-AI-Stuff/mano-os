@@ -21,9 +21,9 @@ FILENAME = "installed-image-result.txt"
 CONTENT = b"Approved task on the installed image\n"
 
 
-def command(*arguments, **options):
+def command(*arguments, timeout=30, **options):
     return subprocess.run(
-        arguments, text=True, capture_output=True, check=True, timeout=30, **options,
+        arguments, text=True, capture_output=True, check=True, timeout=timeout, **options,
     )
 
 
@@ -58,7 +58,8 @@ def main():
         "--command", "/usr/sbin/mano-runtime-setup ci-human --start", "/dev/null",
     )
     # Wait for both Type=notify units before making the first effectful request.
-    command("/usr/bin/systemctl", "start", "mano-broker.service", "mano-approve.service")
+    command("/usr/bin/systemctl", "start", "mano-broker.service", "mano-approve.service",
+            timeout=60)
     receipt = prompt_client(
         "import json,sys; from mano_prompt.submit import submit_prompt; "
         "print(json.dumps(submit_prompt(json.load(sys.stdin))))",

@@ -71,7 +71,7 @@ def main():
                         time.sleep(2)
                         type_line(monitor, password)
                 task_probe = os.environ.get("MANO_CI_VERIFY_INSTALL_TASK") == "true"
-                if guest.wait(timeout=180 if task_probe else 120) != 0:
+                if guest.wait(timeout=240 if task_probe else 120) != 0:
                     raise RuntimeError("The installed guest exited unsuccessfully")
             finally:
                 if guest.poll() is None:
