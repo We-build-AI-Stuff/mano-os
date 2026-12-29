@@ -154,6 +154,13 @@ def dispatch_control(state, packet, *, peer, now, boot_id, runtime=None):
 
         return dict(schema_version='1.0', ok=True,
                     **request_profile(state, **body, now=now, boot_id=boot_id, runtime=runtime))
+    if value['operation'] == 'request_model_budget':
+        if set(body) != {'human_uid', 'prompt_id', 'request_key', 'args'}:
+            raise Denied('Unexpected human model budget fields')
+        from .human_profiles import request_budget
+
+        return dict(schema_version='1.0', ok=True,
+                    **request_budget(state, **body, now=now, boot_id=boot_id, runtime=runtime))
     if value['operation'] == 'human_task_result':
         if set(body) != {'human_uid', 'prompt_id'}:
             raise Denied('Unexpected human result query fields')

@@ -5,6 +5,7 @@ import json
 import os
 import pwd
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -356,6 +357,21 @@ print(json.dumps(control_request('prompt_context',dict(prompt_id=json.load(sys.s
 """,
             body=prompt,
         )
+        budget_code, budget_output = native_terminal(
+            None, (prompt, "--money-micro-usd", "1000", "--tokens", "512"),
+            actor="mano-human", installed_command="/usr/bin/mano-budget",
+            answers=((b"Approve this exact operation?", "y"), (b"OS authentication", password)),
+        )
+        assert budget_code == 0 and b"Task model budget approved." in budget_output
+        with sqlite3.connect(
+            "file:/var/lib/mano-broker/runtime/state.sqlite3?mode=ro", uri=True,
+        ) as database:
+            budget = database.execute(
+                "SELECT money_limit,token_limit FROM model_budgets WHERE task_id=?",
+                (live["prompt"]["task_id"],),
+            ).fetchone()
+            assert budget == (1000, 512)
+            assert database.execute("SELECT count(*) FROM model_attempts").fetchone() == (0,)
         plan = dict(
             prompt_id=prompt,
             plan=dict(
@@ -458,6 +474,7 @@ print(json.dumps(control_request('prompt_context',dict(prompt_id=json.load(sys.s
             root_tty_enrollment_and_conflicting_binding_denial=True,
             package_owned_production_gui_pam_profile=True,
             package_owned_langgraph_mock_effect=True,
+            package_owned_native_pam_model_budget=True,
             packaged_browser_driver=browser_driver,
             package_owned_root_recovery_snapshot=True,
             effect_verified=False,
