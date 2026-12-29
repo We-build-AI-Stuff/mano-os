@@ -25,6 +25,11 @@ if [[ ${3:-} == --verify-login ]]; then
     login_password=$(openssl rand -hex 20)
     login_hash=$(printf '%s\n' "$login_password" | openssl passwd -6 -stdin)
 fi
+if [[ ${MANO_CI_VERIFY_INSTALL_TASK:-false} == true ]]; then
+    test "${3:-}" = --verify-login
+    (umask 077 && printf '%s' "$login_password" > "$seed/mano-ci-login-password")
+    cp "$(dirname "$0")/probe_installed_image_task.py" "$(dirname "$0")/ci_tty.py" "$seed/"
+fi
 xorriso -osirrox on -indev "$iso" -extract /install/vmlinuz "$work/vmlinuz" \
     -extract /install/initrd.gz "$work/initrd.gz"
 
@@ -42,7 +47,7 @@ d-i clock-setup/ntp boolean false
 d-i time/zone string UTC
 d-i passwd/root-login boolean false
 d-i passwd/user-fullname string Disposable Installer Test User
-d-i passwd/username string mano-ci
+d-i passwd/username string ci-human
 d-i partman-auto/disk string /dev/vda
 d-i partman-auto/method string regular
 d-i partman-auto/choose_recipe select atomic
@@ -68,6 +73,12 @@ set -eu
 cp /mano-ci-first-boot /target/usr/local/sbin/mano-ci-first-boot
 chmod 0755 /target/usr/local/sbin/mano-ci-first-boot
 cp /mano-ci-first-boot.service /target/etc/systemd/system/mano-ci-first-boot.service
+if [ -f /mano-ci-login-password ]; then
+    mkdir -p /target/usr/local/lib/mano-ci
+    cp /probe_installed_image_task.py /ci_tty.py /target/usr/local/lib/mano-ci/
+    (umask 077 && cat /mano-ci-login-password > /target/root/mano-ci-login-password)
+    (umask 077 && printf 'mano-phase0-ci\n' > /target/etc/mano-lab-disposable)
+fi
 if [ -f /mano-ci-check-btrfs ]; then
     touch /target/usr/local/sbin/mano-ci-check-btrfs
 fi
@@ -85,11 +96,22 @@ EOF
 cat > "$seed/mano-ci-first-boot" <<'EOF'
 #!/bin/sh
 set -eu
+poweroff_on_failure() {
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        systemctl --no-block poweroff || :
+    fi
+    exit "$status"
+}
+trap poweroff_on_failure EXIT
 root=$(findmnt -n -o SOURCE / | cut -d '[' -f1)
 case "$root" in /dev/vda[0-9]*) ;; *) exit 1 ;; esac
 test "$(dpkg-query -W -f='${Status}' mano-runtime)" = 'install ok installed'
 test -x /usr/bin/mano-prompt
 test "$(systemctl is-enabled mano-runtime.target || true)" = disabled
+if [ -f /root/mano-ci-login-password ]; then
+    mv /root/mano-ci-login-password /run/mano-ci-login-password
+fi
 if [ -f /usr/local/sbin/mano-ci-check-btrfs ]; then
     test "$(findmnt -n -o FSTYPE /)" = btrfs
     subvolume=$(findmnt -n -o FSROOT /)
@@ -115,7 +137,7 @@ if [ -f /usr/local/sbin/mano-ci-check-greeter ]; then
         sleep 1
     done
     printf 'MANO_GREETER_READY uid=%s session=/usr/local/bin/mano-image-session\n' "$(id -u _greetd)"
-    uid=$(id -u mano-ci)
+    uid=$(id -u ci-human)
     attempt=0
     export MANO_CI_SESSION_UID="$uid"
     while ! /usr/local/sbin/mano-ci-check-prompt; do
@@ -124,6 +146,10 @@ if [ -f /usr/local/sbin/mano-ci-check-greeter ]; then
         sleep 1
     done
     printf 'MANO_PROMPT_LOGIN_OK uid=%s app_id=org.mano.Prompt\n' "$uid"
+fi
+if [ -f /run/mano-ci-login-password ]; then
+    env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/usr/lib/mano-os \
+        /usr/bin/python3 /usr/local/lib/mano-ci/probe_installed_image_task.py
 fi
 printf 'MANO_FRESH_INSTALL_OK root=%s package=%s runtime=disabled\n' \
     "$root" "$(dpkg-query -W -f='${Version}' mano-runtime)"
@@ -135,7 +161,7 @@ cat > "$seed/mano-ci-check-prompt" <<'EOF'
 set -eu
 for socket in /run/user/"$MANO_CI_SESSION_UID"/sway-ipc."$MANO_CI_SESSION_UID".*.sock; do
     [ -S "$socket" ] || continue
-    if runuser -u mano-ci -- /usr/bin/swaymsg -s "$socket" -t get_tree -r \
+    if runuser -u ci-human -- /usr/bin/swaymsg -s "$socket" -t get_tree -r \
         | python3 -c 'import json, sys
 def prompt_visible(node):
     return (node.get("app_id") == "org.mano.Prompt" and node.get("focused") is True
@@ -185,14 +211,26 @@ timeout --kill-after=15s 25m "${guest[@]}" -accel "$accel" -cpu "$cpu" \
     -initrd "$work/ci-initrd.gz" -append "$installer_args" \
     -serial "file:$report/installer-serial.log"
 # Boot the installed disk without an ISO or a host-provided kernel or initrd.
-# The short boot does not depend on KVM access after the installer exits.
-printf 'Installed disk QEMU accelerator: tcg\n' | tee -a "$report/install-accelerator.txt"
-installed=("${guest[@]}" -accel tcg -cpu qemu64 -boot order=c -serial "file:$report/installed-serial.log")
+# The task probe starts the packaged services under their normal CPU quotas.
+# Check the device again before using KVM for the installed guest.
+installed_accel=tcg
+installed_cpu=qemu64
+if [[ ${MANO_CI_VERIFY_INSTALL_TASK:-false} == true && -r /dev/kvm && -w /dev/kvm ]]; then
+    installed_accel=kvm
+    installed_cpu=host
+fi
+printf 'Installed disk QEMU accelerator: %s\n' "$installed_accel" | tee -a "$report/install-accelerator.txt"
+installed=("${guest[@]}" -accel "$installed_accel" -cpu "$installed_cpu" -boot order=c
+    -serial "file:$report/installed-serial.log")
 if [[ ${3:-} == --verify-login ]]; then
     MANO_CI_LOGIN_PASSWORD="$login_password" python3 "$(dirname "$0")/probe_image_login.py" \
         "$work" "$report" "${installed[@]}"
 else
     timeout --kill-after=15s 6m "${installed[@]}"
+fi
+if [[ ${MANO_CI_VERIFY_INSTALL_TASK:-false} == true ]]; then
+    grep -aoE 'MANO_INSTALLED_TASK_OK action=[0-9a-f]{32} sha256=[0-9a-f]{64} stop=latched' \
+        "$report/installed-serial.log" > "$report/installed-task-result.txt"
 fi
 grep -aoE 'MANO_FRESH_INSTALL_OK root=/dev/vda[0-9]+ package=[^[:space:]]+ runtime=disabled' \
     "$report/installed-serial.log" > "$report/fresh-install-result.txt"

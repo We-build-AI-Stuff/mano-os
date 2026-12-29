@@ -8,6 +8,8 @@ on:
       - scripts/probe_image_recovery.py
       - scripts/probe_live_image_install.sh
       - scripts/probe_image_login.py
+      - scripts/probe_installed_image_task.py
+      - scripts/ci_tty.py
   workflow_dispatch:
 permissions:
   contents: read
@@ -139,8 +141,11 @@ jobs:
             --image "$media/mano-os-development_amd64.iso" \
             | tee "$proof/ephemeral-signature-verification.txt"
       - name: Install the ISO to a fresh disk and boot it
+        env:
+          MANO_CI_VERIFY_BTRFS: 'true'
+          MANO_CI_VERIFY_INSTALL_TASK: 'true'
         run: |
-          MANO_CI_VERIFY_BTRFS=true bash scripts/probe_live_image_install.sh \
+          bash scripts/probe_live_image_install.sh \
             "$RUNNER_TEMP/mano-media/mano-os-development_amd64.iso" \
             "$RUNNER_TEMP/mano-image-evidence" --verify-login
       - name: Upload installation media candidate
