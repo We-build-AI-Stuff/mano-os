@@ -11,7 +11,9 @@ import time
 from pathlib import Path
 
 
-def native_terminal(module, arguments=(), *, actor=None, answers=(), source_tree=False):
+def native_terminal(
+    module, arguments=(), *, actor=None, answers=(), source_tree=False, installed_command=None
+):
     assert os.geteuid() == 0
     assert Path("/etc/mano-lab-disposable").read_text().strip() == "mano-phase0-ci"
     assert subprocess.check_output(["systemd-detect-virt", "--vm"], text=True).strip() in {
@@ -19,6 +21,13 @@ def native_terminal(module, arguments=(), *, actor=None, answers=(), source_tree
         "qemu",
     }
     assert type(source_tree) is bool
+    if installed_command is None:
+        assert module is not None
+        command = ["/usr/bin/python3", "-m", module, *arguments]
+    else:
+        assert module is None and not source_tree
+        assert Path(installed_command).parent in {Path("/usr/bin"), Path("/usr/sbin")}
+        command = [installed_command, *arguments]
     master, slave = os.openpty()
     child = os.fork()
     if child == 0:
@@ -39,8 +48,8 @@ def native_terminal(module, arguments=(), *, actor=None, answers=(), source_tree
             if slave > 2:
                 os.close(slave)
             os.execve(
-                "/usr/bin/python3",
-                ["python3", "-m", module, *arguments],
+                command[0],
+                command,
                 {
                     "PYTHONPATH": "/opt/mano-lab/src" if source_tree else "/usr/lib/mano-os",
                     "PYTHONDONTWRITEBYTECODE": "1",
