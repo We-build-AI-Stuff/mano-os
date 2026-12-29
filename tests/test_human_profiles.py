@@ -12,6 +12,7 @@ from mano_broker.prompts import Prompts
 from mano_broker.protocol import canonical
 from mano_broker.state import Denied, State
 from mano_prompt.approve import approve
+from mano_prompt.budget import budget_packet
 from mano_prompt.mode import main, profile_packet, read_profile_status, request_profile
 from mano_protocol.profiles import scope
 
@@ -68,6 +69,40 @@ class HumanProfileTests(unittest.TestCase):
         self.state.db.execute("UPDATE tasks SET boot_id='old' WHERE id=?", (self.task,))
         with self.assertRaises(Denied):
             self.call('request_profile', self.body)
+
+    def test_human_model_budget_requires_exact_pending_challenge_and_separate_approval(self):
+        operation = 'request_model_budget'
+        limits = dict(money_micro_usd=1000, tokens=512)
+        body = self.body | dict(args=limits)
+        packet = budget_packet(self.prompt, body['request_key'], limits)
+        self.assertEqual(packet, b'\x01\x0b' + self.prompt.encode() + b'c'*32
+                         + b'\0\0\0\0\0\0\x03\xe8\0\0\x02\0')
+        self.assertEqual(self.call('request_profile', self.body)['approval']['state'], 'pending')
+        first = self.call(operation, body)
+        self.assertEqual(first, self.call(operation, body))
+        self.assertEqual(first['approval']['state'], 'pending')
+        approval = Approvals(self.state)
+        view = approval.view(first['approval']['approval_id'], human_uid=1002)
+        self.assertEqual(view['capability'], 'model.set_budget')
+        self.assertEqual(view['args'], limits)
+        self.assertEqual(view['task_id'], self.task)
+        with self.assertRaises(Denied):
+            self.call(operation, body, uid=1004)
+        with self.assertRaises(Denied):
+            self.call(operation, body | dict(human_uid=1003))
+        with self.assertRaises(Denied):
+            self.call(operation, body | dict(args=limits | dict(tokens=513)))
+        with self.assertRaises(ValueError):
+            budget_packet(self.prompt, body['request_key'], limits | dict(tokens=True))
+        self.assertEqual(self.state.db.execute('SELECT count(*) FROM grants').fetchone()[0], 0)
+        approval.approve(view['approval_id'], authenticated_human_uid=1002,
+                         nonce=view['nonce'], operation_digest=view['operation_digest'],
+                         now=11, boot_id='boot')
+        self.assertEqual(tuple(self.state.db.execute(
+            'SELECT money_limit,token_limit FROM model_budgets WHERE task_id=?', (self.task,),
+        ).fetchone()), (1000, 512))
+        self.assertEqual(self.state.db.execute('SELECT count(*) FROM model_attempts').fetchone()[0],
+                         0)
 
     def test_status_is_read_only_and_reports_revocation_not_historical_approval(self):
         query = dict(human_uid=1002, prompt_id=self.prompt)
