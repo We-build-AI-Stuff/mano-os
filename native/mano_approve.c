@@ -193,30 +193,46 @@ static struct json_object *prompt_control(uid_t human,const char *id,const char 
     struct json_object *result=exchange(CONTROL_SOCKET,(const unsigned char *)wire,strlen(wire),broker_uid);
     json_object_put(request);return result;
 }
-static struct json_object *profile_control(uid_t human,const unsigned char *packet) {
-    struct passwd *broker=getpwnam("mano-broker");if (!broker || !broker->pw_uid) return NULL;
+static struct json_object *task_request(uid_t human,const unsigned char *packet,
+                                       const char *operation,struct json_object *args) {
+    struct passwd *broker=getpwnam("mano-broker");
+    if (!broker || !broker->pw_uid) {json_object_put(args);return NULL;}
     uid_t broker_uid=broker->pw_uid;
+    char id[33]={0},key[33]={0};memcpy(id,packet+2,32);memcpy(key,packet+34,32);
+    struct json_object *request=json_object_new_object(),*body=json_object_new_object();
+    json_object_object_add(request,"schema_version",json_object_new_string("1.0"));
+    json_object_object_add(request,"operation",json_object_new_string(operation));
+    json_object_object_add(body,"human_uid",json_object_new_int64(human));
+    json_object_object_add(body,"prompt_id",json_object_new_string(id));
+    json_object_object_add(body,"request_key",json_object_new_string(key));
+    json_object_object_add(body,"args",args);json_object_object_add(request,"body",body);
+    const char *wire=json_object_to_json_string_ext(request,JSON_C_TO_STRING_PLAIN);
+    struct json_object *result=exchange(CONTROL_SOCKET,(const unsigned char *)wire,strlen(wire),broker_uid);
+    json_object_put(request);return result;
+}
+static struct json_object *profile_control(uid_t human,const unsigned char *packet) {
     const char *modes[]={"supervised","auto","full-access"};
     unsigned mode=packet[66],duration=((unsigned)packet[67]<<8)|packet[68];
     unsigned count=packet[69],timeout=((unsigned)packet[70]<<8)|packet[71];
     if (mode>2 || !duration || duration>(mode==2?300:900) || !count || count>32 ||
         !timeout || timeout>300) return NULL;
-    char id[33]={0},key[33]={0};memcpy(id,packet+2,32);memcpy(key,packet+34,32);
-    struct json_object *request=json_object_new_object(),*body=json_object_new_object();
     struct json_object *args=json_object_new_object();
-    json_object_object_add(request,"schema_version",json_object_new_string("1.0"));
-    json_object_object_add(request,"operation",json_object_new_string("request_profile"));
-    json_object_object_add(body,"human_uid",json_object_new_int64(human));
-    json_object_object_add(body,"prompt_id",json_object_new_string(id));
-    json_object_object_add(body,"request_key",json_object_new_string(key));
     json_object_object_add(args,"mode",json_object_new_string(modes[mode]));
     json_object_object_add(args,"duration_seconds",json_object_new_int(duration));
     json_object_object_add(args,"max_actions",json_object_new_int(count));
     json_object_object_add(args,"max_timeout_seconds",json_object_new_int(timeout));
-    json_object_object_add(body,"args",args);json_object_object_add(request,"body",body);
-    const char *wire=json_object_to_json_string_ext(request,JSON_C_TO_STRING_PLAIN);
-    struct json_object *result=exchange(CONTROL_SOCKET,(const unsigned char *)wire,strlen(wire),broker_uid);
-    json_object_put(request);return result;
+    return task_request(human,packet,"request_profile",args);
+}
+static struct json_object *budget_control(uid_t human,const unsigned char *packet) {
+    uint64_t money=0,tokens=0;
+    for (unsigned i=66;i<74;i++) money=(money<<8)|packet[i];
+    for (unsigned i=74;i<78;i++) tokens=(tokens<<8)|packet[i];
+    if (!money || money>UINT64_C(1000000000000) || !tokens || tokens>UINT64_C(1000000000))
+        return NULL;
+    struct json_object *args=json_object_new_object();
+    json_object_object_add(args,"money_micro_usd",json_object_new_int64((int64_t)money));
+    json_object_object_add(args,"tokens",json_object_new_int64((int64_t)tokens));
+    return task_request(human,packet,"request_model_budget",args);
 }
 static void handle(int fd,uid_t human) {
     unsigned char packet[8229]={0};ssize_t size=0;struct json_object *reply=NULL;
@@ -227,6 +243,12 @@ static void handle(int fd,uid_t human) {
     if (packet[1]==8) {
         if (size!=72 || !hex((char *)packet+2,32) || !hex((char *)packet+34,32)) goto failed;
         reply=profile_control(human,packet);
+        if (reply) goto send_reply;
+        goto failed;
+    }
+    if (packet[1]==11) {
+        if (size!=78 || !hex((char *)packet+2,32) || !hex((char *)packet+34,32)) goto failed;
+        reply=budget_control(human,packet);
         if (reply) goto send_reply;
         goto failed;
     }
